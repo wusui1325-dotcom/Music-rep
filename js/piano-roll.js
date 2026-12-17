@@ -1,4 +1,6 @@
-/* Music-rep Streamlined Monochrome Piano Roll Canvas */
+/* Music-rep Streamlined Monochrome Piano Roll Canvas
+ * Viewport-sized virtual scrolling (never hits browser max canvas width on long songs).
+ */
 (function (global) {
   'use strict';
 
@@ -13,7 +15,7 @@
 
       this.notes = [];
       this.duration = 0;
-      this.pxPerSec = 110;
+      this.pxPerSec = 90;
       this.keyWidth = 54;
       this.rulerHeight = 26;
       this.minMidi = 55;
@@ -22,8 +24,19 @@
       this.playhead = 0;
       this.selectedPitch = null;
       this.selectedNoteId = null;
-      this.scope = 'pitch'; // 'pitch' | 'note' | 'all'
+      this.scope = 'pitch';
       this.getRuleForNote = () => null;
+
+      // Sticky viewport canvas + horizontal scroll spacer
+      this.canvas.style.position = 'sticky';
+      this.canvas.style.left = '0px';
+      this.canvas.style.top = '0px';
+
+      this.spacer = document.createElement('div');
+      this.spacer.style.height = '1px';
+      this.spacer.style.marginTop = '-1px';
+      this.spacer.style.pointerEvents = 'none';
+      this.container.appendChild(this.spacer);
 
       this._bindEvents();
     }
@@ -47,12 +60,16 @@
           this.maxMidi = Math.min(108, this.maxMidi + pad);
         }
       }
+      this.container.scrollLeft = 0;
       this.resizeAndDraw();
     }
 
     setZoom(pxPerSec) {
-      this.pxPerSec = Math.max(40, Math.min(320, pxPerSec));
+      const prevCenterSec = (this.container.scrollLeft + (this.viewW - this.keyWidth) * 0.5) / this.pxPerSec;
+      this.pxPerSec = Math.max(24, Math.min(320, pxPerSec));
       this.resizeAndDraw();
+      this.container.scrollLeft = Math.max(0, prevCenterSec * this.pxPerSec - (this.viewW - this.keyWidth) * 0.5);
+      this.draw();
     }
 
     setSelection({ scope, selectedPitch, selectedNoteId }) {
@@ -65,11 +82,11 @@
     setPlayhead(sec, autoScroll = false) {
       this.playhead = sec;
       if (autoScroll) {
-        const x = this.keyWidth + sec * this.pxPerSec;
+        const contentX = sec * this.pxPerSec;
         const left = this.container.scrollLeft;
-        const viewW = this.container.clientWidth;
-        if (x > left + viewW - 60 || x < left + this.keyWidth) {
-          this.container.scrollLeft = Math.max(0, x - viewW * 0.35);
+        const timelineW = Math.max(100, (this.viewW || 800) - this.keyWidth);
+        if (contentX > left + timelineW - 60 || contentX < left) {
+          this.container.scrollLeft = Math.max(0, contentX - timelineW * 0.25);
         }
       }
       this.draw();
@@ -105,16 +122,19 @@
     }
 
     resizeAndDraw() {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const viewW = this.container.clientWidth || 800;
       const viewH = this.container.clientHeight || 310;
       const totalW = Math.max(viewW, Math.ceil(this.keyWidth + this.duration * this.pxPerSec + 60));
 
-      this.width = totalW;
-      this.height = viewH;
-      this.canvas.style.width = `${totalW}px`;
+      this.viewW = viewW;
+      this.viewH = viewH;
+      this.totalW = totalW;
+
+      this.spacer.style.width = `${totalW}px`;
+      this.canvas.style.width = `${viewW}px`;
       this.canvas.style.height = `${viewH}px`;
-      this.canvas.width = Math.floor(totalW * dpr);
+      this.canvas.width = Math.floor(viewW * dpr);
       this.canvas.height = Math.floor(viewH * dpr);
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       this.draw();
@@ -122,8 +142,9 @@
 
     draw() {
       const ctx = this.ctx;
-      const w = this.width || 800;
-      const h = this.height || 310;
+      const w = this.viewW || 800;
+      const h = this.viewH || 310;
+      const scrollX = this.container.scrollLeft || 0;
       const p = this.getPalette();
 
       ctx.fillStyle = p.bg;
@@ -132,6 +153,9 @@
       const rows = this.maxMidi - this.minMidi + 1;
       const gridH = h - this.rulerHeight;
       const rowH = gridH / rows;
+
+      const visibleStartSec = Math.max(0, scrollX / this.pxPerSec);
+      const visibleEndSec = (scrollX + w - this.keyWidth) / this.pxPerSec;
 
       // 1. Pitch rows
       for (let m = this.maxMidi; m >= this.minMidi; m--) {
@@ -157,7 +181,7 @@
         ctx.stroke();
       }
 
-      // 2. Time grid & Ruler
+      // 2. Time grid & Ruler (only visible range)
       ctx.fillStyle = p.keyBg;
       ctx.fillRect(0, 0, w, this.rulerHeight);
       ctx.strokeStyle = p.line;
@@ -166,12 +190,16 @@
       ctx.lineTo(w, this.rulerHeight - 0.5);
       ctx.stroke();
 
-      const stepSec = this.pxPerSec < 65 ? 2 : 1;
+      const stepSec = this.pxPerSec < 40 ? 5 : this.pxPerSec < 75 ? 2 : 1;
+      const firstTick = Math.floor(visibleStartSec / stepSec) * stepSec;
       ctx.font = '500 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textBaseline = 'middle';
 
-      for (let s = 0; s <= Math.ceil(this.duration); s += stepSec) {
-        const x = Math.round(this.keyWidth + s * this.pxPerSec) + 0.5;
+      for (let s = firstTick; s <= Math.ceil(visibleEndSec) + stepSec; s += stepSec) {
+        const x = Math.round(this.keyWidth + s * this.pxPerSec - scrollX) + 0.5;
+        if (x < this.keyWidth) continue;
+        if (x > w) break;
+
         ctx.strokeStyle = p.line;
         ctx.beginPath();
         ctx.moveTo(x, this.rulerHeight);
@@ -184,13 +212,21 @@
         ctx.fillText(`${mins}:${secs}`, x + 4, this.rulerHeight / 2);
       }
 
-      // 3. Monophonic Note Capsules
+      // 3. Monophonic Note Capsules (clipped to timeline area)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(this.keyWidth, this.rulerHeight, w - this.keyWidth, gridH);
+      ctx.clip();
+
       for (const n of this.notes) {
+        if (n.start + n.duration < visibleStartSec - 0.1) continue;
+        if (n.start > visibleEndSec + 0.1) break;
         if (n.midi < this.minMidi || n.midi > this.maxMidi) continue;
+
         const rowIdx = this.maxMidi - n.midi;
         const y = this.rulerHeight + rowIdx * rowH + Math.max(1.5, rowH * 0.14);
         const nh = Math.max(5, rowH - Math.max(3, rowH * 0.28));
-        const x = this.keyWidth + n.start * this.pxPerSec;
+        const x = this.keyWidth + n.start * this.pxPerSec - scrollX;
         const nw = Math.max(6, n.duration * this.pxPerSec - 1.5);
         const r = Math.min(nh / 2, nw / 2, 7);
 
@@ -205,21 +241,18 @@
         ctx.roundRect(x, y, nw, nh, r);
 
         if (isReplaced) {
-          // Replaced note: crisp high-contrast hollow capsule with thick monochrome stroke & inner dot
           ctx.fillStyle = p.bg;
           ctx.fill();
           ctx.lineWidth = isSelected ? 2.4 : 1.7;
           ctx.strokeStyle = p.ink;
           ctx.stroke();
 
-          // Small solid pill/dot inside indicating audio sample replacement
           if (nw >= 10) {
             ctx.fillStyle = p.ink;
             ctx.beginPath();
             ctx.arc(x + Math.min(nw / 2, 6.5), y + nh / 2, Math.min(2.6, nh * 0.25), 0, Math.PI * 2);
             ctx.fill();
           }
-          // Pitch-shift indicator arrow / line if wide enough
           if (nw >= 26 && rule.shiftPitch) {
             ctx.strokeStyle = p.mute;
             ctx.lineWidth = 1.2;
@@ -229,15 +262,15 @@
             ctx.stroke();
           }
         } else {
-          // Standard monophonic note: solid streamlined monochrome capsule
           ctx.fillStyle = isSelected ? p.ink : p.mute;
           ctx.globalAlpha = isSelected ? 0.96 : 0.45;
           ctx.fill();
           ctx.globalAlpha = 1;
         }
       }
+      ctx.restore();
 
-      // 4. Left Piano Key Rail
+      // 4. Sticky Left Piano Key Rail
       ctx.fillStyle = p.keyBg;
       ctx.fillRect(0, this.rulerHeight, this.keyWidth, gridH);
 
@@ -276,40 +309,43 @@
       ctx.stroke();
 
       // 5. Playhead
-      const px = this.keyWidth + this.playhead * this.pxPerSec;
-      ctx.strokeStyle = p.ink;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, h);
-      ctx.stroke();
+      const px = this.keyWidth + this.playhead * this.pxPerSec - scrollX;
+      if (px >= this.keyWidth && px <= w) {
+        ctx.strokeStyle = p.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(px, 0);
+        ctx.lineTo(px, h);
+        ctx.stroke();
 
-      ctx.fillStyle = p.ink;
-      ctx.beginPath();
-      ctx.arc(px, this.rulerHeight / 2, 4, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.fillStyle = p.ink;
+        ctx.beginPath();
+        ctx.arc(px, this.rulerHeight / 2, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     _bindEvents() {
+      this.container.addEventListener('scroll', () => this.draw(), { passive: true });
+
       this.canvas.addEventListener('click', (e) => {
         if (!this.notes.length) return;
         const rect = this.canvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
+        const scrollX = this.container.scrollLeft || 0;
 
-        // Ruler click -> seek
         if (y <= this.rulerHeight && x >= this.keyWidth) {
-          const t = Math.max(0, (x - this.keyWidth) / this.pxPerSec);
+          const t = Math.max(0, (x - this.keyWidth + scrollX) / this.pxPerSec);
           if (this.cb.onSeek) this.cb.onSeek(t);
           return;
         }
 
         const rows = this.maxMidi - this.minMidi + 1;
-        const rowH = (this.height - this.rulerHeight) / rows;
+        const rowH = (this.viewH - this.rulerHeight) / rows;
         const rowIdx = Math.floor((y - this.rulerHeight) / rowH);
         const midi = this.maxMidi - rowIdx;
 
-        // Left key rail click -> select pitch
         if (x < this.keyWidth) {
           if (midi >= this.minMidi && midi <= this.maxMidi && this.cb.onSelectPitch) {
             this.cb.onSelectPitch(midi);
@@ -317,8 +353,7 @@
           return;
         }
 
-        // Check if clicked on a note capsule
-        const timeSec = (x - this.keyWidth) / this.pxPerSec;
+        const timeSec = (x - this.keyWidth + scrollX) / this.pxPerSec;
         const hit = this.notes.find(
           (n) => n.midi === midi && timeSec >= n.start - 0.03 && timeSec <= n.start + n.duration + 0.03
         );

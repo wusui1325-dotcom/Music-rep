@@ -283,10 +283,10 @@
   }
 
   function resizeAndDraw() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const viewW = el.waveContainer.clientWidth || 800;
     const viewH = el.waveContainer.clientHeight || 260;
-    canvasW = Math.max(viewW, Math.round(viewW * state.zoom));
+    canvasW = Math.min(7500, Math.max(viewW, Math.round(viewW * state.zoom)));
     canvasH = viewH;
 
     el.waveCanvas.style.width = `${canvasW}px`;
