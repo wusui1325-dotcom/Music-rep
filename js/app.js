@@ -858,6 +858,37 @@
   el.btnExportWav.addEventListener('click', handleExportWav);
   el.btnExportMidi.addEventListener('click', handleExportMidi);
 
+
+  // Pick up trimmed clips sent from trim.html via IndexedDB
+  function loadTrimInboxClips() {
+    if (!window.indexedDB) return;
+    const req = indexedDB.open('music-rep-inbox', 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('clips')) {
+        db.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
+      }
+    };
+    req.onsuccess = async () => {
+      const db = req.result;
+      const tx = db.transaction('clips', 'readwrite');
+      const store = tx.objectStore('clips');
+      const getAll = store.getAll();
+      getAll.onsuccess = async () => {
+        const items = getAll.result || [];
+        if (!items.length) { db.close(); return; }
+        store.clear();
+        db.close();
+        const files = items.map((it) => new File([it.blob], it.name, { type: 'audio/wav' }));
+        await loadSampleFiles(files);
+        if (window.location.search.includes('from=trim')) {
+          history.replaceState(null, '', window.location.pathname);
+        }
+      };
+    };
+  }
+  loadTrimInboxClips();
+
   // Initial Canvas Draw
   roll.resizeAndDraw();
 })();

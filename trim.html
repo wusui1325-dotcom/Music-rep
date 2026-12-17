@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>音頻裁剪 — Music-rep</title>
+  <meta name="description" content="精準波形音頻裁剪工具，支援保留／切除選區、自動去靜音、淡入淡出、WAV 匯出與直送 Music-rep 替換庫。">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%230B0B0C'/%3E%3Ccircle cx='11' cy='11' r='2.5' fill='none' stroke='%23FFFFFF' stroke-width='2'/%3E%3Ccircle cx='11' cy='21' r='2.5' fill='none' stroke='%23FFFFFF' stroke-width='2'/%3E%3Cline x1='22' y1='10' x2='13' y2='19' stroke='%23FFFFFF' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='17.5' y1='17.5' x2='22' y2='22' stroke='%23FFFFFF' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Streamlined Header -->
+    <header class="topbar">
+      <div class="brand">
+        <a class="brand-link" href="./" aria-label="返回 Music-rep">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="6" cy="6" r="3"/>
+              <circle cx="6" cy="18" r="3"/>
+              <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+              <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+              <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+            </svg>
+          </span>
+          <span class="brand-name">Music-rep</span>
+        </a>
+        <span class="meta-pill subtle">音頻裁剪</span>
+        <button class="help-dot" type="button" data-help="匯入音檔後拖曳波形兩端圓點設定區間，可保留或切除選區、自動去除前後靜音，並匯出 WAV 或直接送到主頁替換庫。" aria-label="關於音頻裁剪">?</button>
+      </div>
+
+      <div class="topbar-actions">
+        <a class="pill-btn" href="./">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span>單音替換</span>
+        </a>
+
+        <button id="btnImportAudio" class="pill-btn primary" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>匯入音頻</span>
+        </button>
+        <input id="audioFileInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.webm" hidden>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <button id="btnSendToMain" class="pill-btn" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          <span>送到替換庫</span>
+        </button>
+
+        <button id="btnExportWav" class="pill-btn primary" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>匯出 WAV</span>
+        </button>
+
+        <button id="btnTheme" class="circle-btn" type="button" aria-label="切換深淺主題" title="切換主題">
+          <svg id="iconThemeDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg id="iconThemeLight" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+
+        <a class="circle-btn" href="https://github.com/wusui1325-dotcom/Music-rep" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Transport & Trim Mode Strip -->
+      <section class="control-strip">
+        <div class="transport-group">
+          <button id="btnPlay" class="pill-btn primary" type="button" disabled>
+            <svg id="iconPlay" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <svg id="iconPause" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            <span id="playLabel">試聽</span>
+          </button>
+
+          <button id="btnStop" class="circle-btn" type="button" disabled aria-label="停止" title="停止">
+            <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          </button>
+
+          <button id="btnLoop" class="circle-btn" type="button" disabled aria-label="循環播放" title="循環播放">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+
+          <span id="timeDisplay" class="time-readout">0.00s / 0.00s</span>
+        </div>
+
+        <!-- Keep / Cut Mode Capsule -->
+        <div class="mode-wrap">
+          <div class="capsule-group" id="trimModeGroup" role="group" aria-label="裁剪模式">
+            <button class="capsule-item active" data-trim-mode="keep" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>保留選區</span>
+            </button>
+            <button class="capsule-item" data-trim-mode="cut" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>
+              <span>切除選區</span>
+            </button>
+          </div>
+          <button class="help-dot" type="button" data-help="「保留選區」只保留標記範圍內的音頻；「切除選區」會移除標記範圍並將前後段無縫拼接。" aria-label="裁剪模式說明">?</button>
+        </div>
+
+        <!-- Quick Tools & Zoom -->
+        <div class="meta-controls">
+          <button id="btnAutoTrim" class="pill-btn subtle" type="button" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span>自動去靜音</span>
+          </button>
+
+          <button id="btnResetRange" class="circle-btn" type="button" disabled aria-label="重設區間" title="重設區間">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+          </button>
+
+          <button id="btnZoomOut" class="circle-btn" type="button" disabled aria-label="縮小" title="縮小">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+          </button>
+          <button id="btnZoomIn" class="circle-btn" type="button" disabled aria-label="放大" title="放大">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- Waveform Stage -->
+      <section class="stage-card" id="dropZone">
+        <div class="stage-header">
+          <div class="stage-meta">
+            <span class="meta-pill">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M2 12h3l2-7 4 14 3-10 2 5 2-2h4"/></svg>
+              <span id="audioTitle">未載入音頻</span>
+            </span>
+            <span class="meta-pill subtle" id="outLenPill" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+              <span id="outLenText">輸出 0.00s</span>
+            </span>
+            <span class="meta-pill subtle" id="srPill" hidden>
+              <span id="srText">44.1 kHz</span>
+            </span>
+          </div>
+          <button class="help-dot" type="button" data-help="拖曳左右端點調整起訖位置，或在波形中拖曳框選區間；點擊上方時間尺可定位試聽。" aria-label="波形操作說明">?</button>
+        </div>
+
+        <div class="wave-container" id="waveContainer">
+          <canvas id="waveCanvas"></canvas>
+
+          <div id="emptyState" class="empty-overlay">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="6" r="3"/>
+                <circle cx="6" cy="18" r="3"/>
+                <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+                <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+              </svg>
+            </div>
+            <div class="empty-actions">
+              <button id="btnEmptyImport" class="pill-btn primary lg" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>拖放或匯入音頻</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Precision Time & Processing Controls -->
+      <section class="dock-grid">
+        <!-- Left: Exact Start / End Controls -->
+        <div class="panel-card compact-panel">
+          <div class="panel-head">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+              <span>區間精調</span>
+            </div>
+          </div>
+
+          <div class="trim-inputs-row">
+            <div class="time-field">
+              <span class="time-field-label">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+                <span>起點</span>
+              </span>
+              <div class="num-stepper">
+                <button id="btnStartMinus" class="step-btn" type="button" disabled aria-label="起點減 0.05 秒">−</button>
+                <input id="inputStart" class="time-num-input" type="number" min="0" step="0.01" value="0.00" disabled>
+                <span class="unit-tag">s</span>
+                <button id="btnStartPlus" class="step-btn" type="button" disabled aria-label="起點加 0.05 秒">+</button>
+              </div>
+            </div>
+
+            <div class="time-field">
+              <span class="time-field-label">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+                <span>終點</span>
+              </span>
+              <div class="num-stepper">
+                <button id="btnEndMinus" class="step-btn" type="button" disabled aria-label="終點減 0.05 秒">−</button>
+                <input id="inputEnd" class="time-num-input" type="number" min="0" step="0.01" value="0.00" disabled>
+                <span class="unit-tag">s</span>
+                <button id="btnEndPlus" class="step-btn" type="button" disabled aria-label="終點加 0.05 秒">+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Fade & Normalize -->
+        <div class="panel-card compact-panel">
+          <div class="panel-head">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+              <span>輸出處理</span>
+            </div>
+
+            <label class="toggle-chip">
+              <input id="optNormalize" type="checkbox">
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+              <span>音量標準化</span>
+              <button class="help-dot" type="button" data-help="自動放大輸出音頻峰值至最佳音量，避免素材過小聲或爆音。" aria-label="音量標準化說明">?</button>
+            </label>
+          </div>
+
+          <div class="fade-row">
+            <div class="param-item">
+              <div class="param-label">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                <span>淡入</span>
+              </div>
+              <div class="range-wrap">
+                <input id="fadeInRange" type="range" min="0" max="1000" step="10" value="0" disabled>
+                <span id="fadeInVal" class="mono-val">0ms</span>
+              </div>
+            </div>
+
+            <div class="param-item">
+              <div class="param-label">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                <span>淡出</span>
+                <button class="help-dot" type="button" data-help="在開頭與結尾套用平滑音量過渡，可消除裁剪造成的喀嗒爆音。" aria-label="淡入淡出說明">?</button>
+              </div>
+              <div class="range-wrap">
+                <input id="fadeOutRange" type="range" min="0" max="1000" step="10" value="0" disabled>
+                <span id="fadeOutVal" class="mono-val">0ms</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Global Floating Help Popover -->
+  <div id="helpPopover" class="help-popover" role="tooltip" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="js/trim.js"></script>
+</body>
+</html>

@@ -897,3 +897,120 @@ input[type="range"]::-webkit-slider-thumb {
     font-size: 12px;
   }
 }
+
+/* Standalone Audio Trimmer Extensions */
+a.pill-btn {
+  text-decoration: none;
+}
+
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.mode-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.circle-btn.primary-circle {
+  background: var(--inv-bg);
+  color: var(--inv-ink);
+  border-color: var(--inv-bg);
+}
+
+.wave-container {
+  position: relative;
+  height: 270px;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--paper);
+}
+
+#waveCanvas {
+  display: block;
+  height: 100%;
+}
+
+.compact-panel {
+  min-height: 126px;
+  justify-content: space-between;
+}
+
+.trim-inputs-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.time-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 210px;
+  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--wash);
+  justify-content: space-between;
+}
+
+.time-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.time-field-label svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+
+.num-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.time-num-input {
+  width: 68px;
+  border: none;
+  background: transparent;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  outline: none;
+}
+
+.time-num-input::-webkit-inner-spin-button,
+.time-num-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.unit-tag {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--mute);
+  margin-left: -3px;
+}
+
+.fade-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
