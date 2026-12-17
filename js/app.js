@@ -566,6 +566,109 @@
     el.replacedCountText.textContent = `${replaced} 已替換`;
   }
 
+  // Persistent Replacement Sample Library (IndexedDB)
+  function openLibraryDB() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) { resolve(null); return; }
+      const req = indexedDB.open('music-rep-library', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('samples')) {
+          db.createObjectStore('samples', { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function persistSampleToDB(sample) {
+    if (!sample || !sample.audioBlob) return;
+    try {
+      const db = await openLibraryDB();
+      if (!db) return;
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('samples', 'readwrite');
+        tx.objectStore('samples').put({
+          id: sample.id,
+          name: sample.name,
+          audioBlob: sample.audioBlob,
+          duration: sample.duration,
+          trimStart: sample.trimStart,
+          baseMidi: sample.baseMidi,
+          baseNoteName: sample.baseNoteName,
+          createdAt: sample.createdAt || Date.now(),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch (err) {
+      console.warn('Persist sample failed:', err);
+    }
+  }
+
+  async function removeSampleFromDB(sampleId) {
+    try {
+      const db = await openLibraryDB();
+      if (!db) return;
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('samples', 'readwrite');
+        tx.objectStore('samples').delete(sampleId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch (err) {
+      console.warn('Remove sample failed:', err);
+    }
+  }
+
+  async function restoreSavedSamples() {
+    try {
+      const db = await openLibraryDB();
+      if (!db) return;
+      const items = await new Promise((resolve, reject) => {
+        const tx = db.transaction('samples', 'readonly');
+        const req = tx.objectStore('samples').getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      if (!items.length) return;
+
+      items.sort((a, b) => (a.createdAt || a.id) - (b.createdAt || b.id));
+      const ctx = ensureAudioCtx();
+      let maxId = state.nextSampleId - 1;
+      for (const it of items) {
+        if (!it || !it.audioBlob) continue;
+        try {
+          const ab = await it.audioBlob.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(ab.slice(0));
+          const id = Number(it.id) || state.nextSampleId++;
+          if (id > maxId) maxId = id;
+          state.samples.set(id, {
+            id,
+            name: it.name || '已儲存音頻',
+            buffer: decoded,
+            audioBlob: it.audioBlob,
+            duration: decoded.duration,
+            trimStart: typeof it.trimStart === 'number' ? it.trimStart : 0,
+            baseMidi: typeof it.baseMidi === 'number' ? it.baseMidi : 60,
+            baseNoteName: it.baseNoteName || window.MusicEngine.midiToNoteName(it.baseMidi || 60),
+            createdAt: it.createdAt || Date.now(),
+          });
+        } catch (err) {
+          console.warn('Decode saved sample failed:', it.name, err);
+        }
+      }
+      state.nextSampleId = Math.max(state.nextSampleId, maxId + 1);
+      renderSampleList();
+    } catch (err) {
+      console.warn('Restore sample library failed:', err);
+    }
+  }
+
   async function loadSampleFiles(files) {
     if (!files || !files.length) return;
     const ctx = ensureAudioCtx();
@@ -578,15 +681,20 @@
         const info = window.MusicEngine.analyzeSample(decoded);
         const id = state.nextSampleId++;
         const cleanName = file.name.replace(/\.[^.]+$/, '');
-        state.samples.set(id, {
+        const audioBlob = new Blob([ab], { type: file.type || 'audio/wav' });
+        const sampleObj = {
           id,
           name: cleanName,
           buffer: decoded,
+          audioBlob,
           duration: decoded.duration,
           trimStart: info.trimStart,
           baseMidi: info.baseMidi,
           baseNoteName: info.baseNoteName,
-        });
+          createdAt: Date.now(),
+        };
+        state.samples.set(id, sampleObj);
+        await persistSampleToDB(sampleObj);
         added++;
       } catch (err) {
         console.error('Sample decode error:', err);
@@ -659,6 +767,7 @@
 
   function deleteSample(sampleId) {
     state.samples.delete(sampleId);
+    removeSampleFromDB(sampleId);
     if (state.allRule && state.allRule.sampleId === sampleId) state.allRule = null;
     for (const [k, r] of state.pitchRules.entries()) if (r.sampleId === sampleId) state.pitchRules.delete(k);
     for (const [k, r] of state.noteRules.entries()) if (r.sampleId === sampleId) state.noteRules.delete(k);
@@ -716,12 +825,14 @@
       row.querySelector('.btn-base-down').addEventListener('click', () => {
         sample.baseMidi = Math.max(36, sample.baseMidi - 1);
         sample.baseNoteName = window.MusicEngine.midiToNoteName(sample.baseMidi);
+        persistSampleToDB(sample);
         renderSampleList();
         if (isApplied) auditionCurrentTarget();
       });
       row.querySelector('.btn-base-up').addEventListener('click', () => {
         sample.baseMidi = Math.min(96, sample.baseMidi + 1);
         sample.baseNoteName = window.MusicEngine.midiToNoteName(sample.baseMidi);
+        persistSampleToDB(sample);
         renderSampleList();
         if (isApplied) auditionCurrentTarget();
       });
@@ -977,7 +1088,7 @@
       };
     };
   }
-  loadTrimInboxClips();
+  restoreSavedSamples().then(() => loadTrimInboxClips());
 
   roll.resizeAndDraw();
 })();
