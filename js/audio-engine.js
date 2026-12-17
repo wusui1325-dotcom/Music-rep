@@ -983,6 +983,81 @@
     return buf;
   }
 
+  function createChristmasPreset(ctx) {
+    const bpm = 138;
+    const beatSec = 60 / bpm;
+    // Complete "We Wish You a Merry Christmas" in G Major (3/4 waltz time)
+    // [midi, beats]
+    const chorus = [
+      // We wish you a Merry Christmas
+      [62, 1], [67, 1], [67, 0.5], [69, 0.5], [67, 0.5], [66, 0.5], [64, 1], [64, 1],
+      // We wish you a Merry Christmas
+      [64, 1], [69, 1], [69, 0.5], [71, 0.5], [69, 0.5], [67, 0.5], [66, 1], [62, 1],
+      // We wish you a Merry Christmas
+      [62, 1], [71, 1], [71, 0.5], [72, 0.5], [71, 0.5], [69, 0.5], [67, 1], [64, 1],
+      // and a Happy New Year!
+      [62, 0.5], [62, 0.5], [64, 1], [69, 1], [66, 1], [67, 2],
+    ];
+    const bridge = [
+      // Good tidings we bring to you and your kin
+      [62, 1], [67, 1], [67, 1], [67, 1], [66, 2],
+      [66, 1], [67, 1], [66, 1], [64, 1], [62, 2],
+      // Good tidings for Christmas and a Happy New Year!
+      [69, 1], [71, 1], [69, 1], [67, 1], [74, 1], [62, 1],
+      [62, 0.5], [62, 0.5], [64, 1], [69, 1], [66, 1], [67, 2],
+    ];
+    const seq = [...chorus, ...bridge, ...chorus];
+
+    const notes = [];
+    let t = 0.15;
+    let id = 1;
+    for (const [midi, beats] of seq) {
+      const slot = beats * beatSec;
+      const dur = Math.max(0.08, slot - 0.032);
+      notes.push({
+        id: id++,
+        midi,
+        noteName: midiToNoteName(midi),
+        freq: midiToFreq(midi),
+        start: t,
+        duration: dur,
+        velocity: 0.86,
+      });
+      t += slot;
+    }
+    const totalSec = t + 0.4;
+
+    const sr = ctx.sampleRate;
+    const buf = ctx.createBuffer(1, Math.ceil(totalSec * sr), sr);
+    const data = buf.getChannelData(0);
+    for (const n of notes) {
+      const freq = n.freq;
+      const startIdx = Math.floor(n.start * sr);
+      const len = Math.floor(n.duration * sr);
+      for (let i = 0; i < len && startIdx + i < data.length; i++) {
+        const sec = i / sr;
+        const env =
+          Math.min(1, sec / 0.012) *
+          Math.exp(-sec * 1.9) *
+          Math.min(1, (n.duration - sec) / 0.02);
+        data[startIdx + i] += env * 0.52 * (
+          Math.sin(2 * Math.PI * freq * sec) +
+          0.28 * Math.sin(4 * Math.PI * freq * sec) +
+          0.10 * Math.sin(6 * Math.PI * freq * sec)
+        );
+      }
+    }
+
+    return {
+      title: 'We Wish You a Merry Christmas（內建單音版）',
+      buffer: buf,
+      notes,
+      duration: totalSec,
+      keyName: 'G Major',
+      bpm,
+    };
+  }
+
   class MusicPlayer {
     constructor(audioCtx) {
       this.ctx = audioCtx;
@@ -1130,6 +1205,7 @@
     renderToWavBlob,
     exportMidiBlob,
     createDemoAudio,
+    createChristmasPreset,
     MusicPlayer,
   };
 })(window);

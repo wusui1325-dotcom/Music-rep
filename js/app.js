@@ -51,6 +51,8 @@
     btnImportSong: $('btnImportSong'),
     btnEmptyImport: $('btnEmptyImport'),
     songFileInput: $('songFileInput'),
+    btnChristmas: $('btnChristmas'),
+    btnEmptyChristmas: $('btnEmptyChristmas'),
     btnDemo: $('btnDemo'),
     btnEmptyDemo: $('btnEmptyDemo'),
     btnExportWav: $('btnExportWav'),
@@ -375,6 +377,46 @@
     renderPitchChips();
     syncSelectionUI();
     updateReplacedCounter();
+  }
+
+  function ensureDefaultSample(ctx) {
+    if (state.samples.size > 0) return;
+    const sr = ctx.sampleRate;
+    const len = Math.floor(sr * 0.45);
+    const sBuf = ctx.createBuffer(1, len, sr);
+    const ch = sBuf.getChannelData(0);
+    const f0 = window.MusicEngine.midiToFreq(60);
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const env = Math.min(1, t / 0.005) * Math.exp(-t * 8.5);
+      ch[i] = env * 0.65 * (Math.sin(2 * Math.PI * f0 * t) + 0.4 * Math.sin(2 * Math.PI * f0 * 2.01 * t));
+    }
+    const id = state.nextSampleId++;
+    state.samples.set(id, {
+      id,
+      name: '示範鐘聲',
+      buffer: sBuf,
+      duration: sBuf.duration,
+      trimStart: 0,
+      baseMidi: 60,
+      baseNoteName: 'C4',
+    });
+    renderSampleList();
+  }
+
+  function loadChristmasSong() {
+    const ctx = ensureAudioCtx();
+    stopPlayback();
+    const preset = window.MusicEngine.createChristmasPreset(ctx);
+    state.songName = preset.title;
+    state.originalBuffer = preset.buffer;
+    state.duration = preset.duration;
+    state.notes = preset.notes;
+    state.keyName = preset.keyName;
+    state.bpm = preset.bpm;
+    ensureDefaultSample(ctx);
+    finalizeSongLoad();
+    showToast(`已載入聖誕歌單音版（${state.notes.length} 個音符）`);
   }
 
   async function loadDemoSong() {
@@ -804,6 +846,8 @@
     e.target.value = '';
   });
 
+  if (el.btnChristmas) el.btnChristmas.addEventListener('click', loadChristmasSong);
+  if (el.btnEmptyChristmas) el.btnEmptyChristmas.addEventListener('click', loadChristmasSong);
   el.btnDemo.addEventListener('click', loadDemoSong);
   el.btnEmptyDemo.addEventListener('click', loadDemoSong);
 
