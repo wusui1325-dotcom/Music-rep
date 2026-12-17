@@ -1,11 +1,18 @@
 /* Music-rep Audio Engine
- * Pure client-side Web Audio monophonic melody extraction (FFT Harmonic Salience + Onset Detection),
- * sample base-pitch detection, real-time playback, WAV & MIDI export.
+ * Pure client-side Web Audio monophonic melody extraction:
+ * 4096-pt FFT + Fundamental-Gated Harmonic Salience + Krumhansl Key Profile + Viterbi DP Path
+ * + Sample base-pitch detection, lookahead playback, WAV & MIDI export.
  */
 (function (global) {
   'use strict';
 
   const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+  // Krumhansl-Schmuckler key profiles (Major & Minor)
+  const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+  const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+  const MAJOR_SCALE = new Set([0, 2, 4, 5, 7, 9, 11]);
+  const MINOR_SCALE = new Set([0, 2, 3, 5, 7, 8, 10]);
 
   function midiToNoteName(midi) {
     const m = Math.round(midi);
@@ -24,7 +31,8 @@
   }
 
   /**
-   * Downmix AudioBuffer to mono Float32Array and resample to targetSR.
+   * Downmix AudioBuffer to center-weighted mono (enhances center-panned lead melody/vocals)
+   * and resample to targetSR.
    */
   function toMonoResampled(audioBuffer, targetSR = 22050) {
     const srcSR = audioBuffer.sampleRate;
@@ -32,11 +40,14 @@
     const srcLen = audioBuffer.length;
     const mono = new Float32Array(srcLen);
 
-    for (let ch = 0; ch < numCh; ch++) {
-      const data = audioBuffer.getChannelData(ch);
+    if (numCh >= 2) {
+      const L = audioBuffer.getChannelData(0);
+      const R = audioBuffer.getChannelData(1);
       for (let i = 0; i < srcLen; i++) {
-        mono[i] += data[i] / numCh;
+        mono[i] = (L[i] + R[i]) * 0.5;
       }
+    } else {
+      mono.set(audioBuffer.getChannelData(0));
     }
 
     if (Math.abs(srcSR - targetSR) < 100) {
@@ -121,9 +132,47 @@
   }
 
   /**
-   * YIN fundamental frequency estimator (used for clean single-sample base pitch detection).
+   * Estimate global musical key (root 0..11 + major/minor scale set) from 12-bin chroma histogram.
    */
-  function detectPitchYIN(buffer, sampleRate, yinThreshold = 0.2, minFreq = 75, maxFreq = 1800) {
+  function estimateMusicalScale(chroma) {
+    let bestCorr = -Infinity;
+    let bestRoot = 0;
+    let bestIsMajor = true;
+
+    const meanC = chroma.reduce((a, b) => a + b, 0) / 12;
+    for (let root = 0; root < 12; root++) {
+      for (let mode = 0; mode < 2; mode++) {
+        const prof = mode === 0 ? MAJOR_PROFILE : MINOR_PROFILE;
+        const meanP = prof.reduce((a, b) => a + b, 0) / 12;
+        let num = 0;
+        let denC = 0;
+        let denP = 0;
+        for (let i = 0; i < 12; i++) {
+          const dc = chroma[(root + i) % 12] - meanC;
+          const dp = prof[i] - meanP;
+          num += dc * dp;
+          denC += dc * dc;
+          denP += dp * dp;
+        }
+        const corr = num / (Math.sqrt(denC * denP) + 1e-9);
+        if (corr > bestCorr) {
+          bestCorr = corr;
+          bestRoot = root;
+          bestIsMajor = mode === 0;
+        }
+      }
+    }
+
+    const baseSet = bestIsMajor ? MAJOR_SCALE : MINOR_SCALE;
+    const inScale = new Set();
+    for (const step of baseSet) inScale.add((bestRoot + step) % 12);
+    return { root: bestRoot, isMajor: bestIsMajor, inScale };
+  }
+
+  /**
+   * YIN fundamental frequency estimator (for clean single-sample base pitch detection).
+   */
+  function detectPitchYIN(buffer, sampleRate, yinThreshold = 0.22, minFreq = 75, maxFreq = 1800) {
     const halfSize = Math.floor(buffer.length / 2);
     const minLag = Math.max(2, Math.floor(sampleRate / maxFreq));
     const maxLag = Math.min(halfSize - 1, Math.floor(sampleRate / minFreq));
@@ -174,204 +223,270 @@
   }
 
   /**
-   * Extract discrete monophonic melody notes from any song (monophonic or full polyphonic mix).
-   * Uses FFT Harmonic Salience + melodic register weighting + continuity bias + onset re-triggering.
+   * Extract clean, musically coherent monophonic melody notes from any song.
+   * Pipeline:
+   * 1. 4096-pt FFT @ 22050 Hz (5.38 Hz/bin — resolves every semitone cleanly)
+   * 2. Local spectral peak enhancement (suppresses drums / broadband noise)
+   * 3. Fundamental-gated harmonic salience over melody register (E3=52 .. C6=84)
+   *    — eliminates sub-harmonic octave-down errors!
+   * 4. Global Krumhansl key estimation -> boosts in-key diatonic notes
+   * 5. Viterbi Dynamic Programming -> smooth, connected melody path with zero random jumping
+   * 6. Rhythmic segmentation with minNoteMs filter
    */
   async function extractMonophonicNotes(audioBuffer, options = {}, onProgress) {
-    const minNoteMs = options.minNoteMs ?? 75;
-    const thresholdLevel = options.threshold ?? 5; // 1 (most notes) to 10 (strictest)
+    const minNoteMs = options.minNoteMs ?? 100;
+    const thresholdLevel = options.threshold ?? 5; // 1 (most sensitive) to 10 (strictest)
 
     const { samples, sampleRate } = toMonoResampled(audioBuffer, 22050);
-    const frameSize = 2048;
-    const hopSize = 512; // ~23.2 ms
+    const frameSize = 4096;
+    const hopSize = 512; // ~23.2 ms per frame (captures fast melody runs cleanly)
     const totalFrames = Math.max(0, Math.floor((samples.length - frameSize) / hopSize));
     if (totalFrames === 0) return [];
 
     const computeMag = createFFT(frameSize);
     const halfBins = frameSize / 2;
-    const binHz = sampleRate / frameSize;
+    const binHz = sampleRate / frameSize; // ~5.383 Hz
 
-    // Precompute candidate MIDI notes (C3=48 to C6=84 for clear melody, plus low/high tails 43..88)
-    const MIN_MIDI = 43; // G2
-    const MAX_MIDI = 88; // E6
-    const numCandidates = MAX_MIDI - MIN_MIDI + 1;
+    // Melody register: E3 (52) to C6 (84) -> 33 pitch states (+ state 0 = silence)
+    const MIN_MIDI = 52;
+    const MAX_MIDI = 84;
+    const P = MAX_MIDI - MIN_MIDI + 1; // 33
+    const S = P + 1; // 34 states: 0 = unvoiced/silence, 1..P = MIDI (MIN_MIDI + s - 1)
+
     const candBins = [];
-    const candRegWeight = new Float32Array(numCandidates);
-    const harmonicWeights = [1.0, 0.72, 0.50, 0.34, 0.22];
+    const candRegWeight = new Float32Array(P);
+    const harmonicWeights = [1.0, 0.58, 0.34, 0.20];
 
-    for (let idx = 0; idx < numCandidates; idx++) {
+    for (let idx = 0; idx < P; idx++) {
       const midi = MIN_MIDI + idx;
       const f0 = midiToFreq(midi);
-      // Melodic register preference: peak around MIDI 64 (E4), gently tapering for sub-bass & extreme highs
-      const dist = (midi - 66) / 16;
-      candRegWeight[idx] = Math.exp(-0.35 * dist * dist);
+      // Favor vocal/lead melody center (~F4 = 65 .. C5 = 72)
+      const dist = (midi - 70) / 11;
+      candRegWeight[idx] = 0.45 + 0.55 * Math.exp(-0.5 * dist * dist);
 
       const hBins = [];
       for (let h = 1; h <= harmonicWeights.length; h++) {
         const b = Math.round((f0 * h) / binHz);
-        if (b >= 2 && b < halfBins - 2) {
+        if (b >= 3 && b < halfBins - 3) {
           hBins.push({ b, w: harmonicWeights[h - 1] });
         }
       }
       candBins.push(hBins);
     }
 
-    // Pass 1: Frame RMS distribution for adaptive gate (handles quiet verses + loud choruses)
-    const frameRms = new Float32Array(totalFrames);
-    let maxRms = 0;
-    for (let f = 0; f < totalFrames; f++) {
-      const start = f * hopSize;
-      let sumSq = 0;
-      for (let i = 0; i < frameSize; i++) {
-        const v = samples[start + i];
-        sumSq += v * v;
-      }
-      const rms = Math.sqrt(sumSq / frameSize);
-      frameRms[f] = rms;
-      if (rms > maxRms) maxRms = rms;
-    }
+    // Pass 1: Compute per-frame fundamental-gated harmonic salience & chroma histogram
+    const salience = new Float32Array(totalFrames * P);
+    const frameEnergy = new Float32Array(totalFrames);
+    const framePeakSal = new Float32Array(totalFrames);
+    const chroma = new Float64Array(12);
+    const localPeak = new Float32Array(halfBins);
 
-    const sortedRms = Array.from(frameRms).sort((a, b) => a - b);
-    const p20 = sortedRms[Math.floor(totalFrames * 0.2)] || 0;
-    const p85 = sortedRms[Math.floor(totalFrames * 0.85)] || maxRms;
-    // Adaptive energy gate controlled by thresholdLevel (1..10)
-    const rmsGate = Math.max(p20 * 1.1, p85 * (0.04 + thresholdLevel * 0.025));
-    // Tonal prominence ratio threshold (harmonic peak vs average bin energy)
-    const tonalMinRatio = 1.6 + thresholdLevel * 0.22;
-
-    const rawMidi = new Int16Array(totalFrames);
-    const frameVel = new Float32Array(totalFrames);
-    const frameOnset = new Uint8Array(totalFrames);
-    const localNorm = new Float32Array(halfBins);
-
-    let prevMidi = 0;
-    let prevRms = 0;
-    const chunkFrames = 140;
+    const maxBin = Math.min(halfBins - 4, Math.ceil(4600 / binHz));
+    const minBin = Math.max(4, Math.floor(150 / binHz));
+    const chunkFrames = 80;
 
     for (let f = 0; f < totalFrames; f++) {
-      const rms = frameRms[f];
-      if (rms >= rmsGate) {
-        const mag = computeMag(samples, f * hopSize);
+      const mag = computeMag(samples, f * hopSize);
 
-        // Spectral peak enhancement: subtract local moving average so drums/broadband noise are suppressed
-        let meanMag = 0;
-        for (let b = 4; b < 380; b++) meanMag += mag[b];
-        meanMag = meanMag / 376 + 1e-6;
-
-        for (let b = 3; b < 420; b++) {
-          const avg = (mag[b - 3] + mag[b - 2] + mag[b + 2] + mag[b + 3]) * 0.25;
-          const peakVal = Math.max(0, mag[b] - avg * 0.85);
-          localNorm[b] = peakVal;
-        }
-
-        let bestMidi = 0;
-        let bestScore = 0;
-
-        for (let idx = 0; idx < numCandidates; idx++) {
-          const hBins = candBins[idx];
-          let score = 0;
-          for (let j = 0; j < hBins.length; j++) {
-            const { b, w } = hBins[j];
-            // Local 3-bin max handles slight tuning / vibrato offsets cleanly
-            const v = Math.max(localNorm[b - 1], localNorm[b], localNorm[b + 1]);
-            score += v * w;
-          }
-          score *= candRegWeight[idx];
-
-          // Gentle continuity bias to prevent random octave/chord flipping on sustained notes
-          if (prevMidi > 0) {
-            const diff = Math.abs(MIN_MIDI + idx - prevMidi);
-            if (diff === 0) score *= 1.14;
-            else if (diff <= 4) score *= 1.05;
-            else if (diff > 14) score *= 0.86;
-          }
-
-          if (score > bestScore) {
-            bestScore = score;
-            bestMidi = MIN_MIDI + idx;
-          }
-        }
-
-        if (bestMidi > 0 && bestScore / meanMag >= tonalMinRatio) {
-          rawMidi[f] = bestMidi;
-          frameVel[f] = Math.min(1, Math.max(0.28, rms / (p85 || maxRms || 1)));
-          // Detect sharp rhythmic onset (for repeated same-pitch notes)
-          if (prevRms > 0 && rms > prevRms * 1.48 && rms > rmsGate * 1.35) {
-            frameOnset[f] = 1;
-          }
-          prevMidi = bestMidi;
-        } else {
-          prevMidi = 0;
-        }
-      } else {
-        prevMidi = 0;
+      // Compute melody-band spectral energy & local peak prominence
+      let bandSum = 0;
+      for (let b = minBin; b <= maxBin; b++) {
+        bandSum += mag[b];
+        const bg = (mag[b - 4] + mag[b - 3] + mag[b + 3] + mag[b + 4]) * 0.25;
+        localPeak[b] = Math.max(0, mag[b] - bg * 0.9);
       }
-      prevRms = rms;
+      const bandMean = bandSum / (maxBin - minBin + 1) + 1e-6;
+      frameEnergy[f] = bandMean;
+
+      let maxS = 0;
+      const baseOff = f * P;
+      for (let idx = 0; idx < P; idx++) {
+        const hBins = candBins[idx];
+        const f0Bin = hBins[0].b;
+        const f0Peak = Math.max(localPeak[f0Bin - 1], localPeak[f0Bin], localPeak[f0Bin + 1]);
+        if (f0Peak <= 0) continue;
+
+        let hSum = 0;
+        for (let j = 0; j < hBins.length; j++) {
+          const { b, w } = hBins[j];
+          const v = Math.max(localPeak[b - 1], localPeak[b], localPeak[b + 1]);
+          hSum += v * w;
+        }
+        // Fundamental-gated score: prevents sub-harmonics (1 octave too low) from winning
+        const score = Math.pow(f0Peak, 0.65) * Math.pow(hSum, 0.35) * candRegWeight[idx];
+        salience[baseOff + idx] = score;
+        if (score > maxS) maxS = score;
+      }
+
+      framePeakSal[f] = maxS;
+      if (maxS > 0) {
+        for (let idx = 0; idx < P; idx++) {
+          const sc = salience[baseOff + idx];
+          if (sc > maxS * 0.55) {
+            chroma[(MIN_MIDI + idx) % 12] += sc / maxS;
+          }
+        }
+      }
 
       if (f % chunkFrames === 0) {
-        if (onProgress) onProgress(f / totalFrames);
+        if (onProgress) onProgress((f / totalFrames) * 0.72);
         await new Promise((r) => setTimeout(r, 0));
       }
     }
 
-    // 3-frame median filter on voiced frames to remove 1-frame glitches
-    const smoothMidi = new Int16Array(totalFrames);
-    for (let f = 0; f < totalFrames; f++) {
-      if (rawMidi[f] === 0) continue;
-      const win = [];
-      for (let k = Math.max(0, f - 1); k <= Math.min(totalFrames - 1, f + 1); k++) {
-        if (rawMidi[k] > 0) win.push(rawMidi[k]);
+    // Pass 2: Global musical key estimation & adaptive energy gate
+    const { inScale } = estimateMusicalScale(chroma);
+
+    const sortedE = Array.from(frameEnergy).sort((a, b) => a - b);
+    const p15E = sortedE[Math.floor(totalFrames * 0.15)] || 0;
+    const p85E = sortedE[Math.floor(totalFrames * 0.85)] || 1;
+    const energyGate = Math.max(p15E * 1.15, p85E * (0.06 + thresholdLevel * 0.025));
+
+    const sortedSal = Array.from(framePeakSal).sort((a, b) => a - b);
+    const p80Sal = sortedSal[Math.floor(totalFrames * 0.80)] || 1;
+    // Silence baseline score in Viterbi (higher threshold -> more silence, fewer noisy notes)
+    const silenceBias = 0.24 + thresholdLevel * 0.042;
+
+    // Pass 3: Viterbi Dynamic Programming for globally smooth, musical melody path
+    const backptr = new Uint8Array(totalFrames * S);
+    let dpPrev = new Float32Array(S);
+    let dpCurr = new Float32Array(S);
+
+    // Precompute transition penalty matrix trans[prevState * S + currState]
+    const trans = new Float32Array(S * S);
+    for (let a = 0; a < S; a++) {
+      for (let b = 0; b < S; b++) {
+        if (a === b) {
+          trans[a * S + b] = 0; // Staying on same note or silence is free
+        } else if (a === 0 || b === 0) {
+          trans[a * S + b] = -0.32; // Moderate cost to start/stop voicing
+        } else {
+          const diff = Math.abs(a - b);
+          if (diff <= 2) trans[a * S + b] = -0.10;      // Stepwise melody (1-2 semitones)
+          else if (diff <= 5) trans[a * S + b] = -0.16; // Third/Fourth interval
+          else if (diff <= 7) trans[a * S + b] = -0.22; // Fifth
+          else if (diff <= 12) trans[a * S + b] = -0.38;// Octave leap
+          else trans[a * S + b] = -0.85 - (diff - 12) * 0.06; // Heavy penalty for chaotic jumps
+        }
       }
-      smoothMidi[f] = win.length >= 2 ? medianOf(win) : rawMidi[f];
     }
 
-    // Segment into discrete monophonic notes (splitting on pitch change OR strong onset)
+    for (let f = 0; f < totalFrames; f++) {
+      const baseOff = f * P;
+      const maxS = framePeakSal[f];
+      const voicedAllowed = frameEnergy[f] >= energyGate && maxS >= p80Sal * (0.10 + thresholdLevel * 0.018);
+
+      // Compute emission scores for this frame
+      const emit = new Float32Array(S);
+      emit[0] = voicedAllowed ? silenceBias : 1.5;
+
+      if (voicedAllowed && maxS > 0) {
+        for (let idx = 0; idx < P; idx++) {
+          const raw = salience[baseOff + idx] / maxS; // 0..1
+          const midi = MIN_MIDI + idx;
+          const scaleMult = inScale.has(midi % 12) ? 1.18 : 0.78;
+          emit[idx + 1] = raw * scaleMult;
+        }
+      } else {
+        for (let s = 1; s < S; s++) emit[s] = -1.0;
+      }
+
+      const bpOff = f * S;
+      if (f === 0) {
+        for (let s = 0; s < S; s++) {
+          dpCurr[s] = emit[s];
+          backptr[bpOff + s] = 0;
+        }
+      } else {
+        for (let curr = 0; curr < S; curr++) {
+          let bestVal = -1e18;
+          let bestPrev = 0;
+          const eVal = emit[curr];
+          for (let prev = 0; prev < S; prev++) {
+            const v = dpPrev[prev] + trans[prev * S + curr] + eVal;
+            if (v > bestVal) {
+              bestVal = v;
+              bestPrev = prev;
+            }
+          }
+          dpCurr[curr] = bestVal;
+          backptr[bpOff + curr] = bestPrev;
+        }
+      }
+
+      const tmp = dpPrev;
+      dpPrev = dpCurr;
+      dpCurr = tmp;
+
+      if (f % 200 === 0) {
+        if (onProgress) onProgress(0.72 + (f / totalFrames) * 0.24);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+
+    // Backtrack best path
+    const path = new Int16Array(totalFrames);
+    let bestLast = 0;
+    let bestLastVal = -1e18;
+    for (let s = 0; s < S; s++) {
+      if (dpPrev[s] > bestLastVal) {
+        bestLastVal = dpPrev[s];
+        bestLast = s;
+      }
+    }
+    let cur = bestLast;
+    for (let f = totalFrames - 1; f >= 0; f--) {
+      path[f] = cur === 0 ? 0 : MIN_MIDI + cur - 1;
+      cur = backptr[f * S + cur];
+    }
+
+    // Pass 4: Segment Viterbi path into clean monophonic notes
     const hopSec = hopSize / sampleRate;
-    const minSec = minNoteMs / 1000;
+    const minSec = Math.max(0.05, minNoteMs / 1000);
     const rawNotes = [];
+
     let activeMidi = 0;
     let activeStart = 0;
     let velSum = 0;
     let velCount = 0;
+    let localMinSal = Infinity;
 
     for (let f = 0; f <= totalFrames; f++) {
-      const m = f < totalFrames ? smoothMidi[f] : 0;
+      const m = f < totalFrames ? path[f] : 0;
       const tSec = f * hopSec;
-      const isRetrigger = f < totalFrames && m > 0 && m === activeMidi && frameOnset[f] === 1 && (tSec - activeStart) >= Math.max(0.11, minSec);
+
+      // Detect clear vocal/melody re-articulation on same pitch (dip then strong rise in salience)
+      let isRetrigger = false;
+      if (f < totalFrames && m > 0 && m === activeMidi) {
+        const sVal = salience[f * P + (m - MIN_MIDI)];
+        if (sVal < localMinSal) localMinSal = sVal;
+        if (tSec - activeStart >= Math.max(0.18, minSec * 1.4) && localMinSal > 0 && sVal > localMinSal * 2.1 && sVal > p80Sal * 0.4) {
+          isRetrigger = true;
+        }
+      }
 
       if (m !== activeMidi || isRetrigger) {
         if (activeMidi > 0) {
-          const dur = tSec - activeStart;
           rawNotes.push({
             midi: activeMidi,
             start: activeStart,
-            duration: dur,
-            velocity: velCount > 0 ? velSum / velCount : 0.72,
+            duration: tSec - activeStart,
+            velocity: velCount > 0 ? Math.min(1, Math.max(0.35, velSum / velCount)) : 0.75,
           });
         }
         activeMidi = m;
         activeStart = tSec;
-        velSum = m > 0 ? frameVel[f] : 0;
+        const curSal = (f < totalFrames && m > 0) ? salience[f * P + (m - MIN_MIDI)] : 0;
+        localMinSal = curSal > 0 ? curSal : Infinity;
+        velSum = (f < totalFrames && m > 0) ? frameEnergy[f] / (p85E || 1) : 0;
         velCount = m > 0 ? 1 : 0;
       } else if (m > 0) {
-        velSum += frameVel[f];
+        velSum += frameEnergy[f] / (p85E || 1);
         velCount++;
       }
     }
 
-    // Merge tiny micro-gaps (< 35ms) between identical pitches
-    const merged = [];
-    for (const n of rawNotes) {
-      const prev = merged[merged.length - 1];
-      if (prev && prev.midi === n.midi && n.start - (prev.start + prev.duration) < 0.035 && n.start - (prev.start + prev.duration) > 0.001) {
-        prev.duration = n.start + n.duration - prev.start;
-        prev.velocity = Math.max(prev.velocity, n.velocity);
-      } else {
-        merged.push({ ...n });
-      }
-    }
-
-    const notes = merged
+    const notes = rawNotes
       .filter((n) => n.duration >= minSec)
       .map((n, idx) => ({
         id: idx + 1,
@@ -594,28 +709,30 @@
       return src;
     }
 
+    // Musical soft-envelope monophonic synth
     const osc = ctx.createOscillator();
     osc.type = synthWave || 'triangle';
     osc.frequency.setValueAtTime(note.freq, startTime);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(6000, note.freq * 5), startTime);
+    filter.frequency.setValueAtTime(Math.min(4200, note.freq * 4.5), startTime);
 
     const gain = ctx.createGain();
-    const vol = Math.min(0.45, (note.velocity || 0.75) * 0.42);
-    const dur = Math.max(0.04, note.duration);
+    const vol = Math.min(0.42, (note.velocity || 0.78) * 0.38);
+    const dur = Math.max(0.05, note.duration);
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(vol, startTime + 0.012);
-    gain.gain.setValueAtTime(vol * 0.82, startTime + Math.max(0.015, dur - 0.025));
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur + 0.015);
+    gain.gain.linearRampToValueAtTime(vol, startTime + 0.014);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.001, vol * 0.65), startTime + Math.min(dur, 0.22));
+    gain.gain.setValueAtTime(Math.max(0.001, vol * 0.6), startTime + Math.max(0.02, dur - 0.03));
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur + 0.02);
 
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(dest);
 
     osc.start(startTime);
-    osc.stop(startTime + dur + 0.02);
+    osc.stop(startTime + dur + 0.025);
     return osc;
   }
 
@@ -847,7 +964,6 @@
         src.start(now, this.offsetTime);
         this.activeNodes.push(src);
       } else {
-        // Binary/linear advance to first note at or after offsetTime
         this._nextNoteIdx = 0;
         while (this._nextNoteIdx < notes.length && notes[this._nextNoteIdx].start + notes[this._nextNoteIdx].duration <= this.offsetTime) {
           this._nextNoteIdx++;
