@@ -1,4 +1,4 @@
-/* Music-rep Main Application Controller */
+/* Music-rep Main Application Controller v2 */
 (function () {
   'use strict';
 
@@ -20,30 +20,32 @@
     return audioCtx;
   }
 
-  // Application State
   const state = {
     songName: '',
+    keyName: '',
+    bpm: 120,
     originalBuffer: null,
     duration: 0,
     notes: [],
-    playMode: 'replaced', // 'replaced' | 'mono' | 'original'
+    playMode: 'replaced',
     synthWave: 'triangle',
-    scope: 'pitch', // 'pitch' | 'note' | 'all'
+    vocalFocus: true,
+    range: 'standard',
+    quantize: 0,
+    monoCut: true,
+    scope: 'pitch',
     selectedPitch: null,
     selectedNoteId: null,
-    samples: new Map(), // id -> { id, name, buffer, duration, trimStart, baseMidi, baseNoteName }
+    samples: new Map(),
     nextSampleId: 1,
-    // Replacement rules: note-level overrides pitch-level overrides all-level
     allRule: null,
-    pitchRules: new Map(), // midi -> rule
-    noteRules: new Map(),  // noteId -> rule
-    // Current editor options
+    pitchRules: new Map(),
+    noteRules: new Map(),
     shiftPitch: true,
     fitDuration: false,
     semitoneOffset: 0,
   };
 
-  // DOM Elements
   const $ = (id) => document.getElementById(id);
   const el = {
     btnImportSong: $('btnImportSong'),
@@ -73,6 +75,8 @@
     btnZoomIn: $('btnZoomIn'),
     dropZone: $('dropZone'),
     songTitle: $('songTitle'),
+    keyBpmPill: $('keyBpmPill'),
+    keyBpmText: $('keyBpmText'),
     noteCountPill: $('noteCountPill'),
     noteCountText: $('noteCountText'),
     replacedCountPill: $('replacedCountPill'),
@@ -86,12 +90,16 @@
     targetBar: $('targetBar'),
     targetBadge: $('targetBadge'),
     targetRuleText: $('targetRuleText'),
+    btnNoteUp: $('btnNoteUp'),
+    btnNoteDown: $('btnNoteDown'),
+    btnNoteDelete: $('btnNoteDelete'),
     btnAuditionTarget: $('btnAuditionTarget'),
     btnClearTarget: $('btnClearTarget'),
     btnAddSample: $('btnAddSample'),
     sampleFileInput: $('sampleFileInput'),
     optShiftPitch: $('optShiftPitch'),
     optFitDuration: $('optFitDuration'),
+    optMonoCut: $('optMonoCut'),
     btnSemiDown: $('btnSemiDown'),
     btnSemiUp: $('btnSemiUp'),
     semiVal: $('semiVal'),
@@ -110,9 +118,7 @@
 
   function formatTime(sec) {
     const s = Math.max(0, Math.floor(sec || 0));
-    const m = Math.floor(s / 60);
-    const r = String(s % 60).padStart(2, '0');
-    return `${m}:${r}`;
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 
   function updateTimeDisplay(cur) {
@@ -128,16 +134,11 @@
 
   function getActiveTargetRule() {
     if (state.scope === 'all') return state.allRule;
-    if (state.scope === 'note' && state.selectedNoteId != null) {
-      return state.noteRules.get(state.selectedNoteId) || null;
-    }
-    if (state.scope === 'pitch' && state.selectedPitch != null) {
-      return state.pitchRules.get(state.selectedPitch) || null;
-    }
+    if (state.scope === 'note' && state.selectedNoteId != null) return state.noteRules.get(state.selectedNoteId) || null;
+    if (state.scope === 'pitch' && state.selectedPitch != null) return state.pitchRules.get(state.selectedPitch) || null;
     return null;
   }
 
-  // Initialize Piano Roll
   const roll = new window.PianoRoll(el.pianoRollCanvas, el.rollContainer, {
     onSeek: (timeSec) => {
       if (!state.notes.length) return;
@@ -164,7 +165,6 @@
   });
   roll.getRuleForNote = getRuleForNote;
 
-  // Animation loop for playhead
   let rafId = null;
   function tickPlayhead() {
     if (player && player.isPlaying) {
@@ -193,6 +193,7 @@
       sampleMap: state.samples,
       synthWave: state.synthWave,
       fromTime,
+      monoCut: state.monoCut,
     });
     updatePlayButton(true);
     cancelAnimationFrame(rafId);
@@ -233,11 +234,40 @@
       sampleNote = state.notes[0];
     }
     if (!sampleNote) return;
-    const rule = getRuleForNote(sampleNote);
-    player.auditionNote(sampleNote, rule, state.samples, state.synthWave);
+    player.auditionNote(sampleNote, getRuleForNote(sampleNote), state.samples, state.synthWave);
   }
 
-  // Song Import & Extraction
+  // Single-note micro-editing (shift pitch up/down or delete)
+  function nudgeSelectedNote(delta) {
+    if (state.scope !== 'note' || state.selectedNoteId == null) return;
+    const note = state.notes.find((n) => n.id === state.selectedNoteId);
+    if (!note) return;
+    const nextMidi = Math.max(36, Math.min(96, note.midi + delta));
+    note.midi = nextMidi;
+    note.noteName = window.MusicEngine.midiToNoteName(nextMidi);
+    note.freq = window.MusicEngine.midiToFreq(nextMidi);
+    state.selectedPitch = nextMidi;
+    roll.setData(state.notes, state.duration);
+    syncSelectionUI();
+    auditionCurrentTarget();
+  }
+
+  function deleteSelectedNote() {
+    if (state.scope !== 'note' || state.selectedNoteId == null) return;
+    const idx = state.notes.findIndex((n) => n.id === state.selectedNoteId);
+    if (idx === -1) return;
+    state.noteRules.delete(state.selectedNoteId);
+    state.notes.splice(idx, 1);
+    const nextNote = state.notes[idx] || state.notes[idx - 1] || null;
+    state.selectedNoteId = nextNote ? nextNote.id : null;
+    state.selectedPitch = nextNote ? nextNote.midi : null;
+    el.noteCountText.textContent = `${state.notes.length} 音符`;
+    roll.setData(state.notes, state.duration);
+    syncSelectionUI();
+    updateReplacedCounter();
+    showToast('已刪除音符');
+  }
+
   async function loadSongFile(file) {
     if (!file) return;
     ensureAudioCtx();
@@ -257,6 +287,8 @@
         state.originalBuffer = null;
         state.duration = parsed.duration;
         state.notes = parsed.notes;
+        state.keyName = parsed.keyName || 'MIDI';
+        state.bpm = parsed.bpm || 120;
         finalizeSongLoad();
         showToast(`已載入 MIDI（${state.notes.length} 個單音）`);
         return;
@@ -281,18 +313,26 @@
     el.loadingOverlay.hidden = false;
     el.loadingText.textContent = '分析單音中 0%';
 
-    const minNoteMs = Number(el.minNoteRange.value) || 75;
+    const minNoteMs = Number(el.minNoteRange.value) || 100;
     const threshold = Number(el.thresholdRange.value) || 5;
 
-    const notes = await window.MusicEngine.extractMonophonicNotes(
+    const res = await window.MusicEngine.extractMonophonicNotes(
       state.originalBuffer,
-      { minNoteMs, threshold },
+      {
+        minNoteMs,
+        threshold,
+        vocalFocus: state.vocalFocus,
+        range: state.range,
+        quantize: state.quantize,
+      },
       (pct) => {
         el.loadingText.textContent = `分析單音中 ${Math.round(pct * 100)}%`;
       }
     );
 
-    state.notes = notes;
+    state.notes = res.notes || [];
+    state.keyName = res.keyName || '';
+    state.bpm = res.bpm || 120;
     finalizeSongLoad();
   }
 
@@ -305,6 +345,13 @@
     el.noteCountPill.hidden = false;
     el.noteCountText.textContent = `${state.notes.length} 音符`;
 
+    if (state.keyName) {
+      el.keyBpmPill.hidden = false;
+      el.keyBpmText.textContent = `${state.keyName} · ${state.bpm} BPM`;
+    } else {
+      el.keyBpmPill.hidden = true;
+    }
+
     const hasNotes = state.notes.length > 0;
     el.btnPlay.disabled = !hasNotes;
     el.btnStop.disabled = !hasNotes;
@@ -312,7 +359,6 @@
     el.btnExportMidi.disabled = !hasNotes;
     el.btnReanalyze.disabled = !state.originalBuffer;
 
-    // Auto-select the most frequent pitch
     if (hasNotes) {
       const counts = new Map();
       for (const n of state.notes) counts.set(n.midi, (counts.get(n.midi) || 0) + 1);
@@ -343,13 +389,12 @@
     state.originalBuffer = demoBuf;
     state.duration = demoBuf.duration;
 
-    // Also add one clean synthesized bell sample if user has no samples yet
     if (state.samples.size === 0) {
       const sr = ctx.sampleRate;
       const len = Math.floor(sr * 0.45);
       const sBuf = ctx.createBuffer(1, len, sr);
       const ch = sBuf.getChannelData(0);
-      const f0 = window.MusicEngine.midiToFreq(60); // C4
+      const f0 = window.MusicEngine.midiToFreq(60);
       for (let i = 0; i < len; i++) {
         const t = i / sr;
         const env = Math.min(1, t / 0.005) * Math.exp(-t * 8.5);
@@ -358,7 +403,7 @@
       const id = state.nextSampleId++;
       state.samples.set(id, {
         id,
-        name: '示範鐘聲 (C4)',
+        name: '示範鐘聲',
         buffer: sBuf,
         duration: sBuf.duration,
         trimStart: 0,
@@ -369,10 +414,9 @@
     }
 
     await runExtraction();
-    showToast('範例已載入，選擇音高並套用替換音頻');
+    showToast('範例已載入');
   }
 
-  // Pitch Chips & Target UI
   function renderPitchChips() {
     el.pitchChips.innerHTML = '';
     if (!state.notes.length) {
@@ -429,10 +473,15 @@
     }
 
     el.targetBar.hidden = false;
+    const isSingleNote = state.scope === 'note' && state.selectedNoteId != null;
+    el.btnNoteUp.hidden = !isSingleNote;
+    el.btnNoteDown.hidden = !isSingleNote;
+    el.btnNoteDelete.hidden = !isSingleNote;
+
     let badgeText = '—';
     if (state.scope === 'all') {
       badgeText = `全部 (${state.notes.length})`;
-    } else if (state.scope === 'note' && state.selectedNoteId != null) {
+    } else if (isSingleNote) {
       const note = state.notes.find((n) => n.id === state.selectedNoteId);
       badgeText = note ? `#${note.id} ${note.noteName}` : '未選取';
     } else if (state.scope === 'pitch' && state.selectedPitch != null) {
@@ -448,7 +497,6 @@
       el.targetRuleText.textContent = `${smp.name} · ${pitchTag}${semiTag}`;
       el.btnClearTarget.hidden = false;
 
-      // Sync editor toggles to this rule
       state.shiftPitch = rule.shiftPitch;
       state.fitDuration = rule.fitDuration;
       state.semitoneOffset = rule.semitoneOffset || 0;
@@ -476,7 +524,6 @@
     el.replacedCountText.textContent = `${replaced} 已替換`;
   }
 
-  // Sample Library & Rule Application
   async function loadSampleFiles(files) {
     if (!files || !files.length) return;
     const ctx = ensureAudioCtx();
@@ -528,13 +575,9 @@
       baseMidi: sample.baseMidi,
     };
 
-    if (state.scope === 'all') {
-      state.allRule = rule;
-    } else if (state.scope === 'note' && state.selectedNoteId != null) {
-      state.noteRules.set(state.selectedNoteId, rule);
-    } else if (state.scope === 'pitch' && state.selectedPitch != null) {
-      state.pitchRules.set(state.selectedPitch, rule);
-    }
+    if (state.scope === 'all') state.allRule = rule;
+    else if (state.scope === 'note' && state.selectedNoteId != null) state.noteRules.set(state.selectedNoteId, rule);
+    else if (state.scope === 'pitch' && state.selectedPitch != null) state.pitchRules.set(state.selectedPitch, rule);
 
     syncSelectionUI();
     updateReplacedCounter();
@@ -561,13 +604,9 @@
   }
 
   function clearActiveTargetRule() {
-    if (state.scope === 'all') {
-      state.allRule = null;
-    } else if (state.scope === 'note' && state.selectedNoteId != null) {
-      state.noteRules.delete(state.selectedNoteId);
-    } else if (state.scope === 'pitch' && state.selectedPitch != null) {
-      state.pitchRules.delete(state.selectedPitch);
-    }
+    if (state.scope === 'all') state.allRule = null;
+    else if (state.scope === 'note' && state.selectedNoteId != null) state.noteRules.delete(state.selectedNoteId);
+    else if (state.scope === 'pitch' && state.selectedPitch != null) state.pitchRules.delete(state.selectedPitch);
     syncSelectionUI();
     updateReplacedCounter();
     roll.draw();
@@ -579,12 +618,8 @@
   function deleteSample(sampleId) {
     state.samples.delete(sampleId);
     if (state.allRule && state.allRule.sampleId === sampleId) state.allRule = null;
-    for (const [k, r] of state.pitchRules.entries()) {
-      if (r.sampleId === sampleId) state.pitchRules.delete(k);
-    }
-    for (const [k, r] of state.noteRules.entries()) {
-      if (r.sampleId === sampleId) state.noteRules.delete(k);
-    }
+    for (const [k, r] of state.pitchRules.entries()) if (r.sampleId === sampleId) state.pitchRules.delete(k);
+    for (const [k, r] of state.noteRules.entries()) if (r.sampleId === sampleId) state.noteRules.delete(k);
     syncSelectionUI();
     updateReplacedCounter();
     roll.draw();
@@ -610,7 +645,14 @@
           </button>
           <div class="sample-meta">
             <span class="sample-name"></span>
-            <span class="sample-sub">${sample.duration.toFixed(2)}s · ${sample.baseNoteName}</span>
+            <span class="sample-sub">
+              <span>${sample.duration.toFixed(2)}s</span>
+              <span class="base-pitch-ctrl">
+                <button class="mini-step btn-base-down" type="button" title="降基準音">−</button>
+                <span class="base-note-label">${sample.baseNoteName}</span>
+                <button class="mini-step btn-base-up" type="button" title="升基準音">+</button>
+              </span>
+            </span>
           </div>
         </div>
         <div class="sample-actions">
@@ -629,18 +671,25 @@
         ensureAudioCtx();
         player.previewSample(sample);
       });
-      row.querySelector('.btn-apply').addEventListener('click', () => {
-        applySampleToTarget(sample.id);
+      row.querySelector('.btn-base-down').addEventListener('click', () => {
+        sample.baseMidi = Math.max(36, sample.baseMidi - 1);
+        sample.baseNoteName = window.MusicEngine.midiToNoteName(sample.baseMidi);
+        renderSampleList();
+        if (isApplied) auditionCurrentTarget();
       });
-      row.querySelector('.btn-del').addEventListener('click', () => {
-        deleteSample(sample.id);
+      row.querySelector('.btn-base-up').addEventListener('click', () => {
+        sample.baseMidi = Math.min(96, sample.baseMidi + 1);
+        sample.baseNoteName = window.MusicEngine.midiToNoteName(sample.baseMidi);
+        renderSampleList();
+        if (isApplied) auditionCurrentTarget();
       });
+      row.querySelector('.btn-apply').addEventListener('click', () => applySampleToTarget(sample.id));
+      row.querySelector('.btn-del').addEventListener('click', () => deleteSample(sample.id));
 
       el.sampleList.appendChild(row);
     }
   }
 
-  // Export Handlers
   function triggerDownload(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -662,7 +711,8 @@
         state.duration,
         getRuleForNote,
         state.samples,
-        state.synthWave
+        state.synthWave,
+        state.monoCut
       );
       const base = (state.songName || 'music-rep').replace(/\.[^.]+$/, '');
       triggerDownload(blob, `${base}-rep.wav`);
@@ -677,20 +727,17 @@
 
   function handleExportMidi() {
     if (!state.notes.length) return;
-    const blob = window.MusicEngine.exportMidiBlob(state.notes);
+    const blob = window.MusicEngine.exportMidiBlob(state.notes, state.bpm);
     const base = (state.songName || 'music-rep').replace(/\.[^.]+$/, '');
     triggerDownload(blob, `${base}-mono.mid`);
     showToast('已匯出 MIDI');
   }
 
-  // Circular ? Help Popover System
+  // Help Popover
   let activeHelpBtn = null;
   function closeHelp() {
     el.helpPopover.hidden = true;
-    if (activeHelpBtn) {
-      activeHelpBtn.classList.remove('open');
-      activeHelpBtn = null;
-    }
+    if (activeHelpBtn) { activeHelpBtn.classList.remove('open'); activeHelpBtn = null; }
   }
 
   document.addEventListener('click', (e) => {
@@ -698,10 +745,7 @@
     if (dot) {
       e.preventDefault();
       e.stopPropagation();
-      if (activeHelpBtn === dot) {
-        closeHelp();
-        return;
-      }
+      if (activeHelpBtn === dot) { closeHelp(); return; }
       closeHelp();
       activeHelpBtn = dot;
       dot.classList.add('open');
@@ -711,8 +755,7 @@
       const r = dot.getBoundingClientRect();
       const pw = el.helpPopover.offsetWidth;
       const ph = el.helpPopover.offsetHeight;
-      let left = r.left + r.width / 2 - pw / 2;
-      left = Math.max(12, Math.min(window.innerWidth - pw - 12, left));
+      const left = Math.max(12, Math.min(window.innerWidth - pw - 12, r.left + r.width / 2 - pw / 2));
       let top = r.bottom + 8;
       if (top + ph > window.innerHeight - 12) top = r.top - ph - 8;
       el.helpPopover.style.left = `${left}px`;
@@ -724,11 +767,21 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeHelp();
-    if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON') {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+    if (e.code === 'Space') {
       e.preventDefault();
       if (!state.notes.length) return;
       if (player && player.isPlaying) pausePlayback();
       else startPlayback();
+    } else if (e.key === 'ArrowUp' && state.scope === 'note') {
+      e.preventDefault();
+      nudgeSelectedNote(1);
+    } else if (e.key === 'ArrowDown' && state.scope === 'note') {
+      e.preventDefault();
+      nudgeSelectedNote(-1);
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && state.scope === 'note') {
+      e.preventDefault();
+      deleteSelectedNote();
     }
   });
 
@@ -740,16 +793,10 @@
     localStorage.setItem('music-rep-theme', dark ? 'dark' : 'light');
     roll.draw();
   }
+  if (localStorage.getItem('music-rep-theme') === 'dark') applyTheme(true);
+  el.btnTheme.addEventListener('click', () => applyTheme(document.documentElement.getAttribute('data-theme') !== 'dark'));
 
-  const savedTheme = localStorage.getItem('music-rep-theme');
-  if (savedTheme === 'dark') applyTheme(true);
-
-  el.btnTheme.addEventListener('click', () => {
-    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    applyTheme(!isDark);
-  });
-
-  // Bind Controls
+  // Bindings
   el.btnImportSong.addEventListener('click', () => el.songFileInput.click());
   el.btnEmptyImport.addEventListener('click', () => el.songFileInput.click());
   el.songFileInput.addEventListener('change', (e) => {
@@ -766,11 +813,7 @@
     e.target.value = '';
   });
 
-  // Drag & Drop Song
-  el.dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    el.dropZone.classList.add('dragover');
-  });
+  el.dropZone.addEventListener('dragover', (e) => { e.preventDefault(); el.dropZone.classList.add('dragover'); });
   el.dropZone.addEventListener('dragleave', () => el.dropZone.classList.remove('dragover'));
   el.dropZone.addEventListener('drop', (e) => {
     e.preventDefault();
@@ -778,7 +821,6 @@
     if (e.dataTransfer.files[0]) loadSongFile(e.dataTransfer.files[0]);
   });
 
-  // Transport
   el.btnPlay.addEventListener('click', () => {
     if (player && player.isPlaying) pausePlayback();
     else startPlayback();
@@ -793,27 +835,40 @@
     });
   });
 
-  // Params Drawer
-  el.btnParams.addEventListener('click', () => {
-    el.paramsDrawer.hidden = !el.paramsDrawer.hidden;
+  // Params Drawer Bindings
+  el.btnParams.addEventListener('click', () => { el.paramsDrawer.hidden = !el.paramsDrawer.hidden; });
+
+  document.querySelectorAll('#vocalFocusGroup .capsule-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.vocalFocus = btn.dataset.vocal === '1';
+      document.querySelectorAll('#vocalFocusGroup .capsule-item').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.querySelectorAll('#rangeGroup .capsule-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.range = btn.dataset.range;
+      document.querySelectorAll('#rangeGroup .capsule-item').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.querySelectorAll('#quantizeGroup .capsule-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.quantize = Number(btn.dataset.quantize) || 0;
+      document.querySelectorAll('#quantizeGroup .capsule-item').forEach((b) => b.classList.toggle('active', b === btn));
+    });
   });
 
   document.querySelectorAll('#synthWaveGroup .capsule-item').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.synthWave = btn.dataset.wave;
       document.querySelectorAll('#synthWaveGroup .capsule-item').forEach((b) => b.classList.toggle('active', b === btn));
-      if (player && player.isPlaying && state.playMode !== 'original') {
-        startPlayback(player.getCurrentTime());
-      }
+      if (player && player.isPlaying && state.playMode !== 'original') startPlayback(player.getCurrentTime());
     });
   });
 
-  el.minNoteRange.addEventListener('input', () => {
-    el.minNoteVal.textContent = `${el.minNoteRange.value}ms`;
-  });
-  el.thresholdRange.addEventListener('input', () => {
-    el.thresholdVal.textContent = el.thresholdRange.value;
-  });
+  el.minNoteRange.addEventListener('input', () => { el.minNoteVal.textContent = `${el.minNoteRange.value}ms`; });
+  el.thresholdRange.addEventListener('input', () => { el.thresholdVal.textContent = el.thresholdRange.value; });
   el.btnReanalyze.addEventListener('click', async () => {
     stopPlayback();
     await runExtraction();
@@ -823,25 +878,21 @@
   el.btnZoomIn.addEventListener('click', () => roll.setZoom(roll.pxPerSec * 1.25));
   el.btnZoomOut.addEventListener('click', () => roll.setZoom(roll.pxPerSec / 1.25));
 
-  // Scope Switch
   document.querySelectorAll('#scopeGroup .capsule-item').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      setScope(btn.dataset.scope);
-      syncSelectionUI();
-    });
+    btn.addEventListener('click', () => { setScope(btn.dataset.scope); syncSelectionUI(); });
   });
 
+  el.btnNoteUp.addEventListener('click', () => nudgeSelectedNote(1));
+  el.btnNoteDown.addEventListener('click', () => nudgeSelectedNote(-1));
+  el.btnNoteDelete.addEventListener('click', deleteSelectedNote);
   el.btnAuditionTarget.addEventListener('click', auditionCurrentTarget);
   el.btnClearTarget.addEventListener('click', clearActiveTargetRule);
 
-  // Pitch Shift / Fit Duration / Semitone
-  el.optShiftPitch.addEventListener('change', () => {
-    state.shiftPitch = el.optShiftPitch.checked;
-    updateActiveRuleOptions();
-  });
-  el.optFitDuration.addEventListener('change', () => {
-    state.fitDuration = el.optFitDuration.checked;
-    updateActiveRuleOptions();
+  el.optShiftPitch.addEventListener('change', () => { state.shiftPitch = el.optShiftPitch.checked; updateActiveRuleOptions(); });
+  el.optFitDuration.addEventListener('change', () => { state.fitDuration = el.optFitDuration.checked; updateActiveRuleOptions(); });
+  el.optMonoCut.addEventListener('change', () => {
+    state.monoCut = el.optMonoCut.checked;
+    if (player && player.isPlaying && state.playMode === 'replaced') startPlayback(player.getCurrentTime());
   });
   el.btnSemiDown.addEventListener('click', () => {
     state.semitoneOffset = Math.max(-12, state.semitoneOffset - 1);
@@ -854,20 +905,15 @@
     updateActiveRuleOptions();
   });
 
-  // Exports
   el.btnExportWav.addEventListener('click', handleExportWav);
   el.btnExportMidi.addEventListener('click', handleExportMidi);
 
-
-  // Pick up trimmed clips sent from trim.html via IndexedDB
   function loadTrimInboxClips() {
     if (!window.indexedDB) return;
     const req = indexedDB.open('music-rep-inbox', 1);
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains('clips')) {
-        db.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
-      }
+      if (!db.objectStoreNames.contains('clips')) db.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
     };
     req.onsuccess = async () => {
       const db = req.result;
@@ -889,6 +935,5 @@
   }
   loadTrimInboxClips();
 
-  // Initial Canvas Draw
   roll.resizeAndDraw();
 })();

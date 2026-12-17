@@ -1014,3 +1014,54 @@ a.pill-btn {
   gap: 16px;
   flex-wrap: wrap;
 }
+
+/* v2 Accuracy & Studio Extensions */
+.sample-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.base-pitch-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--wash);
+  font-size: 10.5px;
+  color: var(--ink);
+}
+
+.base-note-label {
+  font-family: var(--mono);
+  font-weight: 600;
+  min-width: 24px;
+  text-align: center;
+}
+
+.mini-step {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mini-step:hover {
+  background: var(--inv-bg);
+  color: var(--inv-ink);
+  border-color: var(--inv-bg);
+}

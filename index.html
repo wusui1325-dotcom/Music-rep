@@ -9,7 +9,7 @@
   <title>Music-rep</title>
   <meta name="description" content="將歌曲轉換為單音音樂，並將任意單音替換為自訂音頻。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%230B0B0C'/%3E%3Cpath d='M12 22V11l10-2v11' fill='none' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='9.5' cy='22' r='2.5' fill='%23FFFFFF'/%3E%3Ccircle cx='19.5' cy='20' r='2.5' fill='%23FFFFFF'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=202612171945">
+  <link rel="stylesheet" href="styles.css?v=202612171950">
 </head>
 <body>
   <div class="app-shell">
@@ -121,6 +121,44 @@
       <section id="paramsDrawer" class="params-drawer" hidden>
         <div class="param-item">
           <div class="param-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+            <span>提取</span>
+            <button class="help-dot" type="button" data-help="「人聲居中」會利用立體聲中側分離削弱左右伴奏和弦，適合流行歌與兒歌；純器樂可改用「全混音」。" aria-label="提取模式說明">?</button>
+          </div>
+          <div class="capsule-group mini" id="vocalFocusGroup">
+            <button class="capsule-item active" data-vocal="1" type="button">人聲居中</button>
+            <button class="capsule-item" data-vocal="0" type="button">全混音</button>
+          </div>
+        </div>
+
+        <div class="param-item">
+          <div class="param-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
+            <span>音域</span>
+            <button class="help-dot" type="button" data-help="依歌曲主旋律高度選擇音域範圍，可避免誤抓低音貝斯或高頻泛音。" aria-label="音域說明">?</button>
+          </div>
+          <div class="capsule-group mini" id="rangeGroup">
+            <button class="capsule-item active" data-range="standard" type="button">標準</button>
+            <button class="capsule-item" data-range="high" type="button">高音</button>
+            <button class="capsule-item" data-range="low" type="button">低音</button>
+          </div>
+        </div>
+
+        <div class="param-item">
+          <div class="param-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
+            <span>對齊</span>
+            <button class="help-dot" type="button" data-help="依自動偵測的 BPM 將音符起點對齊拍點網格，讓節奏更俐落整齊。" aria-label="節奏對齊說明">?</button>
+          </div>
+          <div class="capsule-group mini" id="quantizeGroup">
+            <button class="capsule-item active" data-quantize="0" type="button">關閉</button>
+            <button class="capsule-item" data-quantize="8" type="button">1/8</button>
+            <button class="capsule-item" data-quantize="16" type="button">1/16</button>
+          </div>
+        </div>
+
+        <div class="param-item">
+          <div class="param-label">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M2 12h4l3-9 6 18 3-9h4"/></svg>
             <span>音色</span>
           </div>
@@ -139,7 +177,7 @@
             <button class="help-dot" type="button" data-help="過濾短於此毫秒數的雜訊碎片，調高可讓單音旋律更乾淨連貫。" aria-label="最短音長說明">?</button>
           </div>
           <div class="range-wrap">
-            <input id="minNoteRange" type="range" min="35" max="200" step="5" value="100">
+            <input id="minNoteRange" type="range" min="50" max="220" step="10" value="100">
             <span id="minNoteVal" class="mono-val">100ms</span>
           </div>
         </div>
@@ -148,7 +186,7 @@
           <div class="param-label">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
             <span>門檻</span>
-            <button class="help-dot" type="button" data-help="控制音高偵測與音量門檻。調高可忽略背景伴奏雜訊，調低可保留較輕的旋律。" aria-label="門檻說明">?</button>
+            <button class="help-dot" type="button" data-help="調高可忽略背景伴奏雜訊，調低可保留較輕柔的旋律細節。" aria-label="門檻說明">?</button>
           </div>
           <div class="range-wrap">
             <input id="thresholdRange" type="range" min="1" max="10" step="1" value="5">
@@ -170,6 +208,9 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
               <span id="songTitle">未載入歌曲</span>
             </span>
+            <span class="meta-pill subtle" id="keyBpmPill" hidden>
+              <span id="keyBpmText">—</span>
+            </span>
             <span class="meta-pill subtle" id="noteCountPill" hidden>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
               <span id="noteCountText">0 音符</span>
@@ -179,7 +220,7 @@
               <span id="replacedCountText">0 已替換</span>
             </span>
           </div>
-          <button class="help-dot" type="button" data-help="點擊時間尺可跳轉播放位置；點擊單一音符塊可選取該音符，點擊左側琴鍵可選取整個音高。" aria-label="操作說明">?</button>
+          <button class="help-dot" type="button" data-help="點擊時間尺可跳轉播放；點擊單一音符可選取並用上下鍵微調音高或 Delete 刪除；點擊左側琴鍵可選取整個音高。" aria-label="操作說明">?</button>
         </div>
 
         <div class="roll-container" id="rollContainer">
@@ -222,7 +263,7 @@
             <div class="panel-title">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="8" y1="4" x2="8" y2="13"/><line x1="12" y1="4" x2="12" y2="13"/><line x1="16" y1="4" x2="16" y2="13"/></svg>
               <span>目標單音</span>
-              <button class="help-dot" type="button" data-help="選擇要替換的對象：「同音高」會替換全曲所有該音高的音符；「單一音符」只替換畫面上選中的那一顆；「全部」會替換整首單音旋律。" aria-label="目標單音說明">?</button>
+              <button class="help-dot" type="button" data-help="選擇要替換的對象：「同音高」替換全曲該音高；「單一音符」只改選中音符且可手動微調音高或刪除；「全部」替換整首單音。" aria-label="目標單音說明">?</button>
             </div>
 
             <div class="capsule-group mini" id="scopeGroup">
@@ -246,13 +287,22 @@
             <div class="muted-placeholder">匯入歌曲後顯示偵測到的單音</div>
           </div>
 
-          <!-- Active Target Status Bar -->
+          <!-- Active Target Status & Micro-Edit Bar -->
           <div id="targetBar" class="target-bar" hidden>
             <div class="target-info">
               <span id="targetBadge" class="target-badge">—</span>
               <span id="targetRuleText" class="target-rule">未替換</span>
             </div>
             <div class="target-actions">
+              <button id="btnNoteUp" class="circle-btn sm" type="button" title="升半音 (↑)" aria-label="升半音" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+              </button>
+              <button id="btnNoteDown" class="circle-btn sm" type="button" title="降半音 (↓)" aria-label="降半音" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <button id="btnNoteDelete" class="circle-btn sm" type="button" title="刪除該音符" aria-label="刪除該音符" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              </button>
               <button id="btnAuditionTarget" class="circle-btn sm" type="button" title="試聽" aria-label="試聽">
                 <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19 7 5"/></svg>
               </button>
@@ -269,7 +319,7 @@
             <div class="panel-title">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
               <span>替換音頻</span>
-              <button class="help-dot" type="button" data-help="匯入任意音檔作為替換素材，點擊素材旁的套用按鈕即可將左側選中的單音替換為該音頻。" aria-label="替換音頻說明">?</button>
+              <button class="help-dot" type="button" data-help="匯入任意音檔作為替換素材，可微調素材基準音高，點擊「套用」即可替換左側選中的單音。" aria-label="替換音頻說明">?</button>
             </div>
 
             <button id="btnAddSample" class="pill-btn primary sm" type="button">
@@ -279,14 +329,14 @@
             <input id="sampleFileInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.webm" multiple hidden>
           </div>
 
-          <!-- Pitch Shift & Fit Duration Options -->
+          <!-- Pitch Shift / Fit Duration / Mono Cut Options -->
           <div class="option-row">
             <label class="toggle-chip">
               <input id="optShiftPitch" type="checkbox" checked>
               <span class="toggle-track"><span class="toggle-thumb"></span></span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
               <span>改變音高</span>
-              <button class="help-dot" type="button" data-help="開啟時會依目標單音的音高自動升降音調；關閉時則完全保留替換音頻原本的音高與音調。" aria-label="改變音高說明">?</button>
+              <button class="help-dot" type="button" data-help="開啟時會依目標單音自動升降音調；關閉時完全保留替換音頻原本的音高與音調。" aria-label="改變音高說明">?</button>
             </label>
 
             <label class="toggle-chip">
@@ -295,6 +345,14 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>
               <span>配合音長</span>
               <button class="help-dot" type="button" data-help="開啟時會在單音結束處平滑淡出裁切；關閉時讓替換音頻自然播完。" aria-label="配合音長說明">?</button>
+            </label>
+
+            <label class="toggle-chip">
+              <input id="optMonoCut" type="checkbox" checked>
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><circle cx="12" cy="12" r="9"/></svg>
+              <span>防重疊</span>
+              <button class="help-dot" type="button" data-help="下一顆音符開始時平滑切斷上一顆殘音，避免連續音符疊成雜音。" aria-label="防重疊說明">?</button>
             </label>
 
             <div class="semitone-box" id="semitoneBox">
@@ -321,8 +379,8 @@
   <!-- Minimal Toast -->
   <div id="toast" class="toast" hidden></div>
 
-  <script src="js/audio-engine.js?v=202612171945"></script>
-  <script src="js/piano-roll.js?v=202612171945"></script>
-  <script src="js/app.js?v=202612171945"></script>
+  <script src="js/audio-engine.js?v=202612171950"></script>
+  <script src="js/piano-roll.js?v=202612171950"></script>
+  <script src="js/app.js?v=202612171950"></script>
 </body>
 </html>
