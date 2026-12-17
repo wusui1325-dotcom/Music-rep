@@ -857,12 +857,65 @@
     return finalOut;
   }
 
-  function getPitchShiftedSampleBuffer(ctx, sample, semitones) {
+  // Phase-compensated Harmonic Pitch-Lock Resonator (locks ANY audio clip onto exact targetFreq)
+  function applyPitchLockResonator(input, sr, targetFreq, mix = 0.78, feedback = 0.89) {
+    const len = input.length;
+    const lpAlpha = 0.20;
+    const lpDelay = lpAlpha / (1 - lpAlpha);
+    const delaySamples = (sr / targetFreq) - lpDelay;
+    if (delaySamples < 4 || delaySamples >= len) return input.slice();
+
+    const bufSize = Math.ceil(delaySamples) + 8;
+    const ring = new Float32Array(bufSize);
+    let writeIdx = 0;
+    let lpState = 0;
+    let dcPrevX = 0;
+    let dcPrevY = 0;
+
+    let inSq = 1e-9;
+    let resSq = 1e-9;
+    const res = new Float32Array(len);
+
+    for (let i = 0; i < len; i++) {
+      const x = input[i];
+      inSq += x * x;
+
+      let readPos = writeIdx - delaySamples;
+      while (readPos < 0) readPos += bufSize;
+      const i0 = Math.floor(readPos) % bufSize;
+      const i1 = (i0 + 1) % bufSize;
+      const frac = readPos - Math.floor(readPos);
+      const delayed = ring[i0] + (ring[i1] - ring[i0]) * frac;
+
+      lpState = (1 - lpAlpha) * delayed + lpAlpha * lpState;
+      const dcOut = lpState - dcPrevX + 0.996 * dcPrevY;
+      dcPrevX = lpState;
+      dcPrevY = dcOut;
+
+      const y = x + feedback * dcOut;
+      ring[writeIdx] = y;
+      writeIdx = (writeIdx + 1) % bufSize;
+
+      res[i] = y;
+      resSq += y * y;
+    }
+
+    const gainMatch = Math.sqrt(inSq / resSq);
+    const out = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      out[i] = input[i] * (1 - mix) + (res[i] * gainMatch) * mix;
+    }
+    return out;
+  }
+
+  function getPitchShiftedSampleBuffer(ctx, sample, semitones, lockTargetMidi = null) {
     const rounded = Math.round(semitones);
-    if (rounded === 0) return { buffer: sample.buffer, trimOffset: sample.trimStart || 0 };
+    if (rounded === 0 && lockTargetMidi === null) {
+      return { buffer: sample.buffer, trimOffset: sample.trimStart || 0 };
+    }
 
     if (!sample._pitchCache) sample._pitchCache = new Map();
-    const key = `${rounded}_${ctx.sampleRate}`;
+    const key = `${lockTargetMidi === null ? 'free' : lockTargetMidi}_${rounded}_${ctx.sampleRate}`;
     if (sample._pitchCache.has(key)) {
       return { buffer: sample._pitchCache.get(key), trimOffset: 0 };
     }
@@ -870,16 +923,21 @@
     const srcBuf = sample.buffer;
     const sr = srcBuf.sampleRate;
     const startIdx = Math.min(srcBuf.length - 1, Math.max(0, Math.floor((sample.trimStart || 0) * sr)));
-    // Cap shifted slice to 3.0s for crisp instant caching
     const maxLen = Math.min(srcBuf.length - startIdx, Math.floor(sr * 3.0));
     if (maxLen < 256) return { buffer: srcBuf, trimOffset: sample.trimStart || 0 };
 
+    const targetFreq = lockTargetMidi !== null ? midiToFreq(lockTargetMidi) : null;
     const numCh = Math.min(2, srcBuf.numberOfChannels);
     const shiftedBuf = ctx.createBuffer(numCh, maxLen, sr);
     for (let ch = 0; ch < numCh; ch++) {
-      const slice = srcBuf.getChannelData(ch).subarray(startIdx, startIdx + maxLen);
-      const shifted = wsolaPitchShiftChannel(slice, sr, rounded);
-      shiftedBuf.getChannelData(ch).set(shifted);
+      let data = srcBuf.getChannelData(ch).subarray(startIdx, startIdx + maxLen);
+      if (rounded !== 0) {
+        data = wsolaPitchShiftChannel(data, sr, rounded);
+      }
+      if (targetFreq !== null) {
+        data = applyPitchLockResonator(data, sr, targetFreq, 0.78, 0.89);
+      }
+      shiftedBuf.getChannelData(ch).set(data);
     }
     sample._pitchCache.set(key, shiftedBuf);
     return { buffer: shiftedBuf, trimOffset: 0 };
@@ -888,18 +946,21 @@
   function scheduleNoteEvent(ctx, dest, note, rule, sampleMap, startTime, synthWave, maxEndTime) {
     if (rule && sampleMap.has(rule.sampleId)) {
       const sample = sampleMap.get(rule.sampleId);
-      let semitoneShift = rule.semitoneOffset || 0;
+      const manualOffset = rule.semitoneOffset || 0;
+      let semitoneShift = manualOffset;
+      let lockTargetMidi = null;
+
       if (rule.shiftPitch) {
+        lockTargetMidi = Math.max(36, Math.min(96, Math.round(note.midi + manualOffset)));
         const baseMidi = sample.baseMidi ?? rule.baseMidi ?? 60;
-        let diff = note.midi - baseMidi;
-        // Keep pitch shift within natural musical range (+/- 12 semitones)
+        let diff = lockTargetMidi - baseMidi;
         while (diff > 12) diff -= 12;
         while (diff < -12) diff += 12;
-        semitoneShift += diff;
+        semitoneShift = diff;
       }
       semitoneShift = Math.max(-12, Math.min(12, Math.round(semitoneShift)));
 
-      const { buffer: useBuffer, trimOffset } = getPitchShiftedSampleBuffer(ctx, sample, semitoneShift);
+      const { buffer: useBuffer, trimOffset } = getPitchShiftedSampleBuffer(ctx, sample, semitoneShift, lockTargetMidi);
       const src = ctx.createBufferSource();
       src.buffer = useBuffer;
       src.playbackRate.setValueAtTime(1.0, startTime);
