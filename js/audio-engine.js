@@ -320,6 +320,7 @@
     const framePeakSal = new Float32Array(totalFrames);
     const flux = new Float32Array(totalFrames);
     const chroma = new Float64Array(12);
+    const pitchHist = new Float64Array(P);
 
     const magMid = new Float32Array(halfBins);
     const magSide = new Float32Array(halfBins);
@@ -377,15 +378,21 @@
         if (score > maxS) maxS = score;
       }
 
-      // Octave disambiguation: if note m+12 is strong, slightly damp sub-harmonic m
+      // Strong octave/sub-harmonic disambiguation: if m+12 is strong, suppress sub-harmonic bass ghost m
       for (let idx = 0; idx + 12 < P; idx++) {
         const lo = salience[baseOff + idx];
         const hi = salience[baseOff + idx + 12];
-        if (hi > lo * 0.85 && hi > maxS * 0.5) {
-          salience[baseOff + idx] = lo * 0.82;
+        if (hi > lo * 0.70 && hi > maxS * 0.35) {
+          salience[baseOff + idx] = lo * 0.50;
         }
       }
 
+      maxS = 0;
+      let bestIdx = -1;
+      for (let idx = 0; idx < P; idx++) {
+        const sc = salience[baseOff + idx];
+        if (sc > maxS) { maxS = sc; bestIdx = idx; }
+      }
       framePeakSal[f] = maxS;
       if (maxS > 0) {
         for (let idx = 0; idx < P; idx++) {
@@ -394,6 +401,7 @@
             chroma[(MIN_MIDI + idx) % 12] += sc / maxS;
           }
         }
+        if (bestIdx >= 0) pitchHist[bestIdx] += maxS;
       }
 
       if (f % chunkFrames === 0) {
@@ -406,18 +414,35 @@
     const hopSec = hopSize / sampleRate;
     const bpm = estimateBpmFromFlux(flux, hopSec);
 
-    // Adaptive thresholds
+    // Melodia-style adaptive melody register center (suppresses bass drops & high chime spikes)
+    let totalHist = 0;
+    for (let idx = 0; idx < P; idx++) totalHist += pitchHist[idx];
+    let cumHist = 0;
+    let medianMidi = Math.round((MIN_MIDI + MAX_MIDI) * 0.52);
+    if (totalHist > 0) {
+      for (let idx = 0; idx < P; idx++) {
+        cumHist += pitchHist[idx];
+        if (cumHist >= totalHist * 0.52) { medianMidi = MIN_MIDI + idx; break; }
+      }
+    }
+    const adaptRegWeight = new Float32Array(P);
+    for (let idx = 0; idx < P; idx++) {
+      const dist = (MIN_MIDI + idx - medianMidi) / 7.2;
+      adaptRegWeight[idx] = 0.36 + 0.64 * Math.exp(-0.5 * dist * dist);
+    }
+
+    // Adaptive thresholds (tuned so default threshold=5 captures soft melody syllables cleanly)
     const sortedE = Array.from(frameEnergy).sort((a, b) => a - b);
     const p15E = sortedE[Math.floor(totalFrames * 0.15)] || 0;
     const p85E = sortedE[Math.floor(totalFrames * 0.85)] || 1;
-    const energyGate = Math.max(p15E * 1.15, p85E * (0.05 + thresholdLevel * 0.024));
+    const energyGate = Math.max(p15E * 1.10, p85E * (0.03 + thresholdLevel * 0.015));
 
     const sortedSal = Array.from(framePeakSal).sort((a, b) => a - b);
     const p80Sal = sortedSal[Math.floor(totalFrames * 0.80)] || 1;
-    const silenceBias = 0.22 + thresholdLevel * 0.042;
+    const silenceBias = 0.15 + thresholdLevel * 0.025;
 
     const sortedFlux = Array.from(flux).sort((a, b) => a - b);
-    const fluxOnsetThresh = sortedFlux[Math.floor(totalFrames * 0.86)] || 1;
+    const fluxOnsetThresh = sortedFlux[Math.floor(totalFrames * 0.85)] || 1;
 
     // Viterbi DP
     const backptr = new Uint8Array(totalFrames * S);
@@ -428,14 +453,15 @@
     for (let a = 0; a < S; a++) {
       for (let b = 0; b < S; b++) {
         if (a === b) trans[a * S + b] = 0;
-        else if (a === 0 || b === 0) trans[a * S + b] = -0.26;
+        else if (a === 0 || b === 0) trans[a * S + b] = -0.24;
         else {
           const diff = Math.abs(a - b);
-          if (diff <= 2) trans[a * S + b] = -0.10;
-          else if (diff <= 5) trans[a * S + b] = -0.16;
-          else if (diff <= 7) trans[a * S + b] = -0.22;
-          else if (diff <= 12) trans[a * S + b] = -0.38;
-          else trans[a * S + b] = -0.88 - (diff - 12) * 0.06;
+          if (diff <= 2) trans[a * S + b] = -0.09;
+          else if (diff <= 5) trans[a * S + b] = -0.15;
+          else if (diff <= 7) trans[a * S + b] = -0.20;
+          else if (diff <= 10) trans[a * S + b] = -0.34;
+          else if (diff <= 12) trans[a * S + b] = -0.48;
+          else trans[a * S + b] = -1.05 - (diff - 12) * 0.08;
         }
       }
     }
@@ -444,15 +470,15 @@
     for (let f = 0; f < totalFrames; f++) {
       const baseOff = f * P;
       const maxS = framePeakSal[f];
-      const voicedAllowed = frameEnergy[f] >= energyGate && maxS >= p80Sal * (0.09 + thresholdLevel * 0.017);
+      const voicedAllowed = frameEnergy[f] >= energyGate && maxS >= p80Sal * (0.06 + thresholdLevel * 0.012);
 
       emit[0] = voicedAllowed ? silenceBias : 1.5;
       if (voicedAllowed && maxS > 0) {
         for (let idx = 0; idx < P; idx++) {
           const raw = salience[baseOff + idx] / maxS;
           const midi = MIN_MIDI + idx;
-          const scaleMult = inScale.has(midi % 12) ? 1.20 : 0.74;
-          emit[idx + 1] = raw * scaleMult;
+          const scaleMult = inScale.has(midi % 12) ? 1.24 : 0.68;
+          emit[idx + 1] = raw * scaleMult * adaptRegWeight[idx];
         }
       } else {
         for (let s = 1; s < S; s++) emit[s] = -1.0;
@@ -548,6 +574,28 @@
     }
 
     let filtered = rawNotes.filter((n) => n.duration >= minSec);
+
+    // Remove isolated short chord/overtone leap glitches (< 140ms jumping >= 6 semitones away & back)
+    filtered = filtered.filter((n, i) => {
+      if (n.duration >= 0.14) return true;
+      const prev = i > 0 ? filtered[i - 1] : null;
+      const next = i + 1 < filtered.length ? filtered[i + 1] : null;
+      if (prev && next) {
+        const d1 = Math.abs(n.midi - prev.midi);
+        const d2 = Math.abs(n.midi - next.midi);
+        const dSpan = Math.abs(prev.midi - next.midi);
+        if (d1 >= 6 && d2 >= 6 && dSpan <= 5) return false;
+      }
+      return true;
+    });
+
+    // Smart legato smoothing: bridge short consonant gaps (<= 220ms) leaving 25ms crisp articulation
+    for (let i = 0; i < filtered.length - 1; i++) {
+      const gap = filtered[i + 1].start - (filtered[i].start + filtered[i].duration);
+      if (gap > 0.025 && gap <= 0.22) {
+        filtered[i].duration = filtered[i + 1].start - filtered[i].start - 0.025;
+      }
+    }
 
     // Optional Beat-Grid Quantization
     if (quantizeDiv > 0 && bpm > 0) {
