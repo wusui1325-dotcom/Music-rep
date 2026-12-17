@@ -666,6 +666,9 @@
       }
       if (estimates.length > 0) {
         baseMidi = medianOf(estimates);
+        // Fold extreme low/high detections by octaves into natural melody center (A#3–A#4)
+        while (baseMidi < 58) baseMidi += 12;
+        while (baseMidi > 70) baseMidi -= 12;
         detected = true;
       }
     }
@@ -781,19 +784,125 @@
     };
   }
 
+  // WSOLA Time-Preserving Pitch Shifter (changes pitch WITHOUT chipmunk speedup or demon slow-mo)
+  function wsolaPitchShiftChannel(input, sr, semitones) {
+    if (Math.abs(semitones) < 0.01 || input.length < 256) return input.slice();
+    const pitchRatio = Math.pow(2, semitones / 12);
+    const winLen = Math.max(256, Math.round(sr * 0.032) & ~3);
+    const synHop = winLen >> 2;
+    const anaHop = synHop / pitchRatio;
+    const searchRad = Math.min(synHop, Math.round(sr * 0.006));
+    const stretchedLen = Math.max(winLen, Math.round(input.length * pitchRatio));
+    const out = new Float32Array(stretchedLen + winLen);
+    const norm = new Float32Array(stretchedLen + winLen);
+
+    const hann = new Float32Array(winLen);
+    for (let i = 0; i < winLen; i++) {
+      hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (winLen - 1)));
+    }
+
+    let prevNaturalPos = 0;
+    let outPos = 0;
+    let frameIdx = 0;
+
+    while (outPos + winLen <= stretchedLen + synHop) {
+      const nominalAna = Math.round(frameIdx * anaHop);
+      if (nominalAna >= input.length) break;
+
+      let bestAna = nominalAna;
+      if (frameIdx > 0 && prevNaturalPos + synHop < input.length) {
+        let bestCorr = -1e18;
+        const cmpLen = Math.min(synHop, input.length - prevNaturalPos);
+        const lo = Math.max(0, nominalAna - searchRad);
+        const hi = Math.min(input.length - cmpLen - 1, nominalAna + searchRad);
+        for (let cand = lo; cand <= hi; cand += 2) {
+          let dot = 0, e1 = 1e-9, e2 = 1e-9;
+          for (let k = 0; k < cmpLen; k += 2) {
+            const a = input[prevNaturalPos + k];
+            const b = input[cand + k];
+            dot += a * b;
+            e1 += a * a;
+            e2 += b * b;
+          }
+          const corr = dot / Math.sqrt(e1 * e2);
+          if (corr > bestCorr) { bestCorr = corr; bestAna = cand; }
+        }
+      }
+
+      const avail = Math.min(winLen, input.length - bestAna);
+      for (let i = 0; i < avail; i++) {
+        const w = hann[i];
+        out[outPos + i] += input[bestAna + i] * w;
+        norm[outPos + i] += w;
+      }
+
+      prevNaturalPos = bestAna + synHop;
+      outPos += synHop;
+      frameIdx++;
+    }
+
+    for (let i = 0; i < stretchedLen; i++) {
+      if (norm[i] > 1e-4) out[i] /= norm[i];
+    }
+
+    const finalOut = new Float32Array(input.length);
+    for (let i = 0; i < input.length; i++) {
+      const pos = i * pitchRatio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = idx < stretchedLen ? out[idx] : 0;
+      const s1 = idx + 1 < stretchedLen ? out[idx + 1] : s0;
+      finalOut[i] = s0 + (s1 - s0) * frac;
+    }
+    return finalOut;
+  }
+
+  function getPitchShiftedSampleBuffer(ctx, sample, semitones) {
+    const rounded = Math.round(semitones);
+    if (rounded === 0) return { buffer: sample.buffer, trimOffset: sample.trimStart || 0 };
+
+    if (!sample._pitchCache) sample._pitchCache = new Map();
+    const key = `${rounded}_${ctx.sampleRate}`;
+    if (sample._pitchCache.has(key)) {
+      return { buffer: sample._pitchCache.get(key), trimOffset: 0 };
+    }
+
+    const srcBuf = sample.buffer;
+    const sr = srcBuf.sampleRate;
+    const startIdx = Math.min(srcBuf.length - 1, Math.max(0, Math.floor((sample.trimStart || 0) * sr)));
+    // Cap shifted slice to 3.0s for crisp instant caching
+    const maxLen = Math.min(srcBuf.length - startIdx, Math.floor(sr * 3.0));
+    if (maxLen < 256) return { buffer: srcBuf, trimOffset: sample.trimStart || 0 };
+
+    const numCh = Math.min(2, srcBuf.numberOfChannels);
+    const shiftedBuf = ctx.createBuffer(numCh, maxLen, sr);
+    for (let ch = 0; ch < numCh; ch++) {
+      const slice = srcBuf.getChannelData(ch).subarray(startIdx, startIdx + maxLen);
+      const shifted = wsolaPitchShiftChannel(slice, sr, rounded);
+      shiftedBuf.getChannelData(ch).set(shifted);
+    }
+    sample._pitchCache.set(key, shiftedBuf);
+    return { buffer: shiftedBuf, trimOffset: 0 };
+  }
+
   function scheduleNoteEvent(ctx, dest, note, rule, sampleMap, startTime, synthWave, maxEndTime) {
     if (rule && sampleMap.has(rule.sampleId)) {
       const sample = sampleMap.get(rule.sampleId);
-      const src = ctx.createBufferSource();
-      src.buffer = sample.buffer;
-
       let semitoneShift = rule.semitoneOffset || 0;
       if (rule.shiftPitch) {
         const baseMidi = sample.baseMidi ?? rule.baseMidi ?? 60;
-        semitoneShift += (note.midi - baseMidi);
+        let diff = note.midi - baseMidi;
+        // Keep pitch shift within natural musical range (+/- 12 semitones)
+        while (diff > 12) diff -= 12;
+        while (diff < -12) diff += 12;
+        semitoneShift += diff;
       }
-      const rate = Math.pow(2, semitoneShift / 12);
-      src.playbackRate.setValueAtTime(Math.max(0.15, Math.min(6, rate)), startTime);
+      semitoneShift = Math.max(-12, Math.min(12, Math.round(semitoneShift)));
+
+      const { buffer: useBuffer, trimOffset } = getPitchShiftedSampleBuffer(ctx, sample, semitoneShift);
+      const src = ctx.createBufferSource();
+      src.buffer = useBuffer;
+      src.playbackRate.setValueAtTime(1.0, startTime);
 
       const gain = ctx.createGain();
       const peakGain = Math.min(1.2, (note.velocity || 0.82) * 1.05);
@@ -803,8 +912,7 @@
       src.connect(gain);
       gain.connect(dest);
 
-      const trimOffset = sample.trimStart || 0;
-      const availableDur = Math.max(0.03, (sample.buffer.duration - trimOffset) / rate);
+      const availableDur = Math.max(0.03, useBuffer.duration - trimOffset);
 
       let playDur = availableDur;
       if (rule.fitDuration) {
@@ -818,7 +926,7 @@
         const fadeStart = startTime + Math.max(0.01, playDur - 0.02);
         gain.gain.setValueAtTime(peakGain, fadeStart);
         gain.gain.linearRampToValueAtTime(0.0001, startTime + playDur);
-        src.start(startTime, trimOffset, (playDur + 0.015) * rate);
+        src.start(startTime, trimOffset, playDur + 0.015);
       } else {
         src.start(startTime, trimOffset);
       }
