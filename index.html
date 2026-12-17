@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Music-rep</title>
+  <meta name="description" content="將歌曲轉換為單音音樂，並將任意單音替換為自訂音頻。">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%230B0B0C'/%3E%3Cpath d='M12 22V11l10-2v11' fill='none' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='9.5' cy='22' r='2.5' fill='%23FFFFFF'/%3E%3Ccircle cx='19.5' cy='20' r='2.5' fill='%23FFFFFF'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Streamlined Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13"/>
+            <circle cx="6" cy="18" r="3"/>
+            <circle cx="18" cy="16" r="3"/>
+          </svg>
+        </span>
+        <span class="brand-name">Music-rep</span>
+        <button class="help-dot" type="button" data-help="匯入歌曲後自動擷取單音旋律，點擊任意音符或音高即可替換為自訂音頻，並可選擇是否依音高變調。" aria-label="關於 Music-rep">?</button>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnImportSong" class="pill-btn primary" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>匯入歌曲</span>
+        </button>
+        <input id="songFileInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.webm,.mid,.midi" hidden>
+
+        <button id="btnDemo" class="pill-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>範例</span>
+        </button>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <button id="btnExportWav" class="pill-btn" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>匯出 WAV</span>
+        </button>
+
+        <button id="btnExportMidi" class="pill-btn icon-label-compact" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="8" y1="4" x2="8" y2="13"/><line x1="12" y1="4" x2="12" y2="13"/><line x1="16" y1="4" x2="16" y2="13"/></svg>
+          <span>MIDI</span>
+        </button>
+
+        <button id="btnTheme" class="circle-btn" type="button" aria-label="切換深淺主題" title="切換主題">
+          <svg id="iconThemeDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg id="iconThemeLight" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+
+        <a class="circle-btn" href="https://github.com/wusui1325-dotcom/Music-rep" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Transport & Extraction Control Strip -->
+      <section class="control-strip">
+        <div class="transport-group">
+          <button id="btnPlay" class="pill-btn primary" type="button" disabled>
+            <svg id="iconPlay" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <svg id="iconPause" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            <span id="playLabel">播放</span>
+          </button>
+
+          <button id="btnStop" class="circle-btn" type="button" disabled aria-label="停止" title="停止">
+            <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          </button>
+
+          <span id="timeDisplay" class="time-readout">0:00 / 0:00</span>
+        </div>
+
+        <!-- Playback Mode Capsule -->
+        <div class="capsule-group" role="group" aria-label="播放模式">
+          <button class="capsule-item active" data-play-mode="replaced" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            <span>替換版</span>
+          </button>
+          <button class="capsule-item" data-play-mode="mono" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            <span>純單音</span>
+          </button>
+          <button class="capsule-item" data-play-mode="original" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+            <span>原曲</span>
+          </button>
+        </div>
+
+        <!-- Synth & Analysis Params -->
+        <div class="meta-controls">
+          <button id="btnParams" class="pill-btn subtle" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            <span>分析設定</span>
+          </button>
+
+          <button id="btnZoomOut" class="circle-btn" type="button" aria-label="縮小" title="縮小">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+          </button>
+          <button id="btnZoomIn" class="circle-btn" type="button" aria-label="放大" title="放大">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- Collapsible Analysis Settings Drawer -->
+      <section id="paramsDrawer" class="params-drawer" hidden>
+        <div class="param-item">
+          <div class="param-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M2 12h4l3-9 6 18 3-9h4"/></svg>
+            <span>音色</span>
+          </div>
+          <div class="capsule-group mini" id="synthWaveGroup">
+            <button class="capsule-item active" data-wave="triangle" type="button">三角波</button>
+            <button class="capsule-item" data-wave="sine" type="button">正弦</button>
+            <button class="capsule-item" data-wave="square" type="button">方波</button>
+            <button class="capsule-item" data-wave="sawtooth" type="button">鋸齒</button>
+          </div>
+        </div>
+
+        <div class="param-item">
+          <div class="param-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+            <span>最短音長</span>
+            <button class="help-dot" type="button" data-help="過濾短於此毫秒數的雜訊碎片，調高可讓單音旋律更乾淨連貫。" aria-label="最短音長說明">?</button>
+          </div>
+          <div class="range-wrap">
+            <input id="minNoteRange" type="range" min="35" max="200" step="5" value="75">
+            <span id="minNoteVal" class="mono-val">75ms</span>
+          </div>
+        </div>
+
+        <div class="param-item">
+          <div class="param-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+            <span>門檻</span>
+            <button class="help-dot" type="button" data-help="控制音高偵測與音量門檻。調高可忽略背景伴奏雜訊，調低可保留較輕的旋律。" aria-label="門檻說明">?</button>
+          </div>
+          <div class="range-wrap">
+            <input id="thresholdRange" type="range" min="1" max="10" step="1" value="5">
+            <span id="thresholdVal" class="mono-val">5</span>
+          </div>
+        </div>
+
+        <button id="btnReanalyze" class="pill-btn primary" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <span>重新轉換</span>
+        </button>
+      </section>
+
+      <!-- Central Piano Roll Stage -->
+      <section class="stage-card" id="dropZone">
+        <div class="stage-header">
+          <div class="stage-meta">
+            <span class="meta-pill">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              <span id="songTitle">未載入歌曲</span>
+            </span>
+            <span class="meta-pill subtle" id="noteCountPill" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+              <span id="noteCountText">0 音符</span>
+            </span>
+            <span class="meta-pill subtle" id="replacedCountPill" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/></svg>
+              <span id="replacedCountText">0 已替換</span>
+            </span>
+          </div>
+          <button class="help-dot" type="button" data-help="點擊時間尺可跳轉播放位置；點擊單一音符塊可選取該音符，點擊左側琴鍵可選取整個音高。" aria-label="操作說明">?</button>
+        </div>
+
+        <div class="roll-container" id="rollContainer">
+          <canvas id="pianoRollCanvas"></canvas>
+
+          <!-- Empty State -->
+          <div id="emptyState" class="empty-overlay">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 18V5l12-2v13"/>
+                <circle cx="6" cy="18" r="3"/>
+                <circle cx="18" cy="16" r="3"/>
+              </svg>
+            </div>
+            <div class="empty-actions">
+              <button id="btnEmptyImport" class="pill-btn primary lg" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>拖放或匯入歌曲</span>
+              </button>
+              <button id="btnEmptyDemo" class="pill-btn lg" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                <span>載入範例</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Progress Overlay -->
+          <div id="loadingOverlay" class="loading-overlay" hidden>
+            <div class="spinner"></div>
+            <span id="loadingText">分析單音中…</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Streamlined 2-Column Dock -->
+      <section class="dock-grid">
+        <!-- Left Panel: Note / Pitch Target Selection -->
+        <div class="panel-card">
+          <div class="panel-head">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="8" y1="4" x2="8" y2="13"/><line x1="12" y1="4" x2="12" y2="13"/><line x1="16" y1="4" x2="16" y2="13"/></svg>
+              <span>目標單音</span>
+              <button class="help-dot" type="button" data-help="選擇要替換的對象：「同音高」會替換全曲所有該音高的音符；「單一音符」只替換畫面上選中的那一顆；「全部」會替換整首單音旋律。" aria-label="目標單音說明">?</button>
+            </div>
+
+            <div class="capsule-group mini" id="scopeGroup">
+              <button class="capsule-item active" data-scope="pitch" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/></svg>
+                <span>同音高</span>
+              </button>
+              <button class="capsule-item" data-scope="note" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/></svg>
+                <span>單一音符</span>
+              </button>
+              <button class="capsule-item" data-scope="all" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/></svg>
+                <span>全部</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Detected Pitch Chips -->
+          <div id="pitchChips" class="pitch-chips">
+            <div class="muted-placeholder">匯入歌曲後顯示偵測到的單音</div>
+          </div>
+
+          <!-- Active Target Status Bar -->
+          <div id="targetBar" class="target-bar" hidden>
+            <div class="target-info">
+              <span id="targetBadge" class="target-badge">—</span>
+              <span id="targetRuleText" class="target-rule">未替換</span>
+            </div>
+            <div class="target-actions">
+              <button id="btnAuditionTarget" class="circle-btn sm" type="button" title="試聽" aria-label="試聽">
+                <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19 7 5"/></svg>
+              </button>
+              <button id="btnClearTarget" class="circle-btn sm" type="button" title="恢復原單音" aria-label="恢復原單音" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Panel: Replacement Audio Samples & Pitch Options -->
+        <div class="panel-card">
+          <div class="panel-head">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              <span>替換音頻</span>
+              <button class="help-dot" type="button" data-help="匯入任意音檔作為替換素材，點擊素材旁的套用按鈕即可將左側選中的單音替換為該音頻。" aria-label="替換音頻說明">?</button>
+            </div>
+
+            <button id="btnAddSample" class="pill-btn primary sm" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>新增音頻</span>
+            </button>
+            <input id="sampleFileInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.webm" multiple hidden>
+          </div>
+
+          <!-- Pitch Shift & Fit Duration Options -->
+          <div class="option-row">
+            <label class="toggle-chip">
+              <input id="optShiftPitch" type="checkbox" checked>
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
+              <span>改變音高</span>
+              <button class="help-dot" type="button" data-help="開啟時會依目標單音的音高自動升降音調；關閉時則完全保留替換音頻原本的音高與音調。" aria-label="改變音高說明">?</button>
+            </label>
+
+            <label class="toggle-chip">
+              <input id="optFitDuration" type="checkbox">
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>
+              <span>配合音長</span>
+              <button class="help-dot" type="button" data-help="開啟時會在單音結束處平滑淡出裁切；關閉時讓替換音頻自然播完。" aria-label="配合音長說明">?</button>
+            </label>
+
+            <div class="semitone-box" id="semitoneBox">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 17l6-10 4 6 6-10"/></svg>
+              <button id="btnSemiDown" class="step-btn" type="button" aria-label="降半音">−</button>
+              <span id="semiVal" class="mono-val">0 st</span>
+              <button id="btnSemiUp" class="step-btn" type="button" aria-label="升半音">+</button>
+              <button class="help-dot" type="button" data-help="額外微調替換音頻的半音偏移（-12 至 +12 半音）。" aria-label="微調說明">?</button>
+            </div>
+          </div>
+
+          <!-- Sample List -->
+          <div id="sampleList" class="sample-list">
+            <div class="muted-placeholder">尚未匯入替換音頻</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Global Floating Help Popover -->
+  <div id="helpPopover" class="help-popover" role="tooltip" hidden></div>
+
+  <!-- Minimal Toast -->
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="js/audio-engine.js"></script>
+  <script src="js/piano-roll.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
